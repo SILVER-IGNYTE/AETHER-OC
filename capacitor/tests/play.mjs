@@ -60,7 +60,7 @@ try {
     );
   await shot("imagine");
   await page.locator(".solid").click();
-  await page.getByText(/Snow · Starfall/).waitFor();
+  await page.getByText(/Neon City · Starfall/).waitFor();
   await page.locator(".boss").waitFor();
   await page.keyboard.press("1");
   await shot("snow");

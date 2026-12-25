@@ -1,3 +1,5 @@
+import { City, edge, type Solid } from "./city";
+import { Creation, type Build } from "./builds";
 import * as T from "three";
 import { Batch, remove } from "./geometry";
 import { clamp, type World } from "./imagine";
@@ -49,81 +51,6 @@ export type Prop = {
   tile: string;
   hp: number;
 };
-function spire(b: Batch, x: number, y: number, z: number, h: number) {
-  b.shape(
-    "rod",
-    "#f8f1db",
-    [x, y + h * 0.32, z],
-    [h * 0.157, h * 0.66, h * 0.157],
-  );
-  for (let i = 0; i < 3; i++)
-    b.shape(
-      "rod",
-      i === 2 ? "#efc268" : "#d6dde3",
-      [x, y + h * (0.24 + i * 0.196), z],
-      [h * 0.18, h * 0.042, h * 0.18],
-    );
-  b.shape(
-    "spike",
-    "#4379bc",
-    [x, y + h * 0.79, z],
-    [h * 0.208, h * 0.36, h * 0.208],
-  );
-  b.shape(
-    "gem",
-    "#ffdf86",
-    [x, y + h * 0.98, z],
-    [h * 0.024, h * 0.171, h * 0.024],
-    undefined,
-    1,
-  );
-}
-function island(
-  b: Batch,
-  x: number,
-  y: number,
-  z: number,
-  r: number,
-  city: boolean,
-) {
-  b.shape(
-    "spike",
-    "#788695",
-    [x, y - r * 0.58, z],
-    [r * 1.98, r * 1.24, r * 1.94],
-    [Math.PI, 0, 0],
-  );
-  for (let i = 0; i < 12; i++) {
-    const a = i * 2.4,
-      d = r * (0.24 + hash(i, 1) * 0.52);
-    const px = x + Math.cos(a) * d,
-      pz = z + Math.sin(a) * d;
-    b.shape(
-      "rock",
-      "#8798a3",
-      [px, y - r * 0.254, pz],
-      [r * 0.68, r * (0.8 + hash(i, 0) * 0.55), r * 0.67],
-    );
-    b.shape(
-      "rock",
-      "#7fbe64",
-      [px, y + r * 0.1, pz],
-      [r * 0.83, r * 0.42, r * 0.83],
-    );
-    if (city) spire(b, px, y + r * 0.15, pz, r * (0.68 + hash(i, 5) * 0.89));
-  }
-  if (city) {
-    spire(b, x, y + r * 0.1, z, r * 2.57);
-    b.shape(
-      "ring",
-      "#ffe899",
-      [x, y + r * 2.18, z],
-      [r * 1.98, r * 0.53, r],
-      [1.38, 0.04, 0.1],
-      1.6,
-    );
-  }
-}
 function tree(
   b: Batch,
   x: number,
@@ -173,11 +100,61 @@ export class Landscape {
   destroyed = new Set<string>();
   pending: (() => void)[] = [];
   peaks: T.Mesh;
+  city: City;
+  builds: Creation[] = [];
+  mounted?: Creation;
+  clearBuilds() {
+    for (const a of this.builds) remove(a);
+    this.builds = [];
+    this.mounted = undefined;
+  }
+  create(kind: Build, x: number, y: number, z: number) {
+    const obj = new Creation(kind, x, y, z, this.pipe.toon);
+    this.builds.push(obj);
+    this.pipe.scene.add(obj);
+    if (this.builds.length > 24) {
+      const i = this.builds.findIndex((v) => v !== this.mounted);
+      remove(this.builds.splice(i, 1)[0]);
+    }
+  }
+  bike(x: number, z: number, y: number) {
+    return this.builds.find(
+      (a) => a.kind === "bike" && Math.hypot(x - a.x, z - a.z, y - a.y) < 5,
+    );
+  }
+  animate(t: number) {
+    this.city.animate(t, this.ox, this.oz);
+    for (const a of this.builds) a.animate(t, this.ox, this.oz);
+  }
+  forNearby(x: number, z: number, visit: (v: Solid) => void) {
+    if (Math.max(Math.abs(x), Math.abs(z)) < edge + 6)
+      for (const v of this.city.solids) visit(v);
+    for (const a of this.builds)
+      if (Math.abs(x - a.x) < 12 && Math.abs(z - a.z) < 12)
+        for (const v of a.solids) visit(v);
+  }
+  collide(p: { x: number; y: number; z: number }, radius: number) {
+    let hit = false;
+    this.forNearby(p.x, p.z, (v) => {
+      if (p.y >= v.top - 0.14 || p.y + 1.55 < v.bottom) return;
+      const dx = p.x - v.x,
+        dz = p.z - v.z;
+      const rx = v.w / 2 + radius - Math.abs(dx),
+        rz = v.d / 2 + radius - Math.abs(dz);
+      if (rx <= 0 || rz <= 0) return;
+      hit = true;
+      if (rx < rz) p.x += (Math.sign(dx) || 1) * rx;
+      else p.z += (Math.sign(dz) || 1) * rz;
+    });
+    return hit;
+  }
   constructor(
     public pipe: Pipeline,
     public w: World,
   ) {
     const b = new Batch();
+    this.city = new City(pipe);
+    pipe.scene.add(this.city);
     // Three continuous ridgelines, kept outside the streamed tiles.
     for (let layer = 0; layer < 3; layer++) {
       const segments = 900,
@@ -228,22 +205,29 @@ export class Landscape {
       noise(x / 37 + 24.26, z / 37 + 3.31) * 6 +
       noise(x / 11, z / 11) * 0.84 +
       noise(x / 4, z / 4) * 0.158;
-    const spawn = Math.hypot(x, z);
-    const lake = clamp((34 - Math.hypot(x + 1, z + 38)) * 0.17, 0, 1);
+    const fade = clamp((Math.max(Math.abs(x), Math.abs(z)) - edge) / 12, 0, 1);
     return (
-      (n - 2.73 - lake * 3.7 + 3.4 * Math.exp((-spawn * spawn) / 475)) *
-        this.w.terrain +
-      (this.w.biome === "Ocean" ? -1.75 : 0.33)
+      -0.045 +
+      fade *
+        ((n - 3.1) * this.w.terrain + (this.w.biome === "Ocean" ? -1.8 : 0.36))
     );
   };
-  ground = (x: number, z: number) => Math.max(-0.2, this.height(x, z));
+  ground = (x: number, z: number) =>
+    Math.max(
+      -0.17,
+      this.height(x, z),
+      Math.max(Math.abs(x), Math.abs(z)) <= edge ? 0 : -1,
+    );
   surface(x: number, y: number, z: number) {
     let floor = this.ground(x, z);
-    for (const tile of this.tiles.values()) {
-      for (const a of tile.platforms)
-        if (y > a.y - 0.55 && Math.hypot(x - a.x, z - a.z) < a.r)
-          floor = Math.max(floor, a.y);
-    }
+    this.forNearby(x, z, (v) => {
+      if (
+        y >= v.top - 0.16 &&
+        Math.abs(x - v.x) <= v.w / 2 &&
+        Math.abs(z - v.z) <= v.d / 2
+      )
+        floor = Math.max(floor, v.top);
+    });
     return floor;
   }
   refresh() {
@@ -389,7 +373,7 @@ export class Landscape {
     const [low, high, leaves] = palettes[w.biome],
       dark = rgb(low),
       light = rgb(high);
-    const n = 32;
+    const n = w.terrain ? 32 : 16;
     for (let j = 0; j <= n; j++)
       for (let i = 0; i <= n; i++) {
         const u = S * (i / n - 0.5),
@@ -426,32 +410,6 @@ export class Landscape {
           [1 + rand() * 2, 1 + rand(), 1 + rand() * 2],
         );
     }
-    if (x === 0 && z === 0) {
-      tree(b, -10, this.height(-10, -10), -10, 1.67, leaves);
-      tree(b, 13, this.height(13, -14), -14, 1.72, leaves);
-      this.addProp(3.9, -5, "crystal", k, "start");
-      this.addProp(-5, -9, "crystal", k, "start2");
-      for (let i = 0; i < 3; i++)
-        this.addProp(
-          7 + i * 2,
-          -9 - i * 3,
-          "wall",
-          k,
-          "gate" + i,
-          [6, 4, 5][i],
-        );
-      this.addProp(-7, -5, "wall", k, "pillar", 3.45);
-    } else {
-      for (let i = 0; i < 2; i++) {
-        const px = x + (rand() - 0.5) * 36,
-          pz = z + (rand() - 0.5) * 36;
-        if (this.height(px, pz) > 0.06)
-          this.addProp(px, pz, "crystal", k, k + "c" + i);
-      }
-      if (rand() < 0.38 && this.height(x, z) > 0.3)
-        for (let i = 0; i < 4; i++)
-          this.addProp(x + i * 3, z, "wall", k, k + "w" + i, rand() * 4 + 2);
-    }
     if (w.hazard)
       for (let i = 0; i < 7; i++)
         this.addProp(
@@ -462,26 +420,6 @@ export class Landscape {
           k + "h" + i,
         );
     const platforms: Tile["platforms"] = [];
-    const floating = (
-      u: number,
-      h: number,
-      v: number,
-      r: number,
-      city: boolean,
-    ) => {
-      island(b, u, h, v, r, city);
-      b.shape(
-        "rod",
-        leaves,
-        [u, h + r * 0.274, v],
-        [1.76 * r, r * 0.085, 1.76 * r],
-      );
-      platforms.push({ x: x + u, y: h + r * 0.316, z: z + v, r: r * 0.88 });
-    };
-    if (x === 0 && z === -96) floating(22, 12, 0, 9, true);
-    else if (x === 48 && z === -48) floating(-17, 14, -17, 5, false);
-    else if (rand() < 0.26 && Math.hypot(x, z) > 63)
-      floating(0, rand() * 25 + 12, 0, 4 + rand() * 6, rand() < 0.16);
     const mesh = b.mesh(this.pipe.toon);
     mesh.position.set(x - this.ox, 0, z - this.oz);
     this.pipe.scene.add(mesh);
@@ -495,6 +433,7 @@ export class Landscape {
     const [low, high, , flower] = palettes[this.w.biome],
       dark = rgb(low),
       light = rgb(high);
+    if (Math.max(Math.abs(x), Math.abs(z)) < edge - S / 2) return;
     const density = this.pipe.quality < 0.8 ? 4600 : 7400;
     for (let i = 0; i < density; i++) {
       const u = (rand() - 0.5) * S,

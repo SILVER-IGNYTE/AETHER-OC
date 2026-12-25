@@ -71,7 +71,13 @@ class Actor {
       Math.sin(this.strike * Math.PI),
     );
     this.shadow.position.set(this.x - land.ox, floor + 0.064, this.z - land.oz);
-    this.shadow.scale.setScalar(0.56 * this.oc.scale);
+    const dir = this.pipe.u.sunDir.value,
+      length = this.oc.scale * (1.5 - dir.y);
+    this.shadow.scale.set(0.4 * this.oc.scale, length, 1);
+    this.shadow.rotation.order = "YXZ";
+    this.shadow.rotation.y = Math.atan2(dir.x, dir.z);
+    this.shadow.position.x -= length * 0.5 * dir.x;
+    this.shadow.position.z -= length * 0.5 * dir.z;
     this.shadow.material.opacity = 0.31 / (1 + Math.max(0, this.y - floor));
   }
   dispose() {
@@ -89,6 +95,7 @@ type Effect = {
   z: number;
 };
 export type Status = {
+  bike: string;
   hp: number;
   hour: string;
   weather: string;
@@ -115,7 +122,7 @@ export class Game {
   keys = new Set<string>();
   stick = [0, 0];
   yaw = 0;
-  pitch = 0.103;
+  pitch = -0.072;
   zoom = 1;
   t = 0;
   last = 0;
@@ -124,6 +131,71 @@ export class Game {
   photo = false;
   lift = 0;
   fps = 60;
+  power = 1;
+  recharge = 1;
+  audio?: AudioContext;
+  sound(kind: number) {
+    if (!window.AudioContext) return;
+    const ctx = (this.audio ??= new AudioContext());
+    if (ctx.state === "suspended") void ctx.resume();
+    const t = ctx.currentTime,
+      osc = ctx.createOscillator(),
+      gain = ctx.createGain(),
+      filter = ctx.createBiquadFilter();
+    osc.type = kind === 5 ? "sine" : "sawtooth";
+    osc.frequency.setValueAtTime(
+      [1500, 340, 610, 140, 740, 180, 910, 490][kind],
+      t,
+    );
+    osc.frequency.exponentialRampToValueAtTime(
+      kind === 5 ? 1200 : 48,
+      t + 0.28,
+    );
+    filter.frequency.setValueAtTime(2300, t);
+    filter.frequency.exponentialRampToValueAtTime(210, t + 0.33);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.075, t + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+    osc.connect(filter).connect(gain).connect(ctx.destination);
+    osc.start();
+    osc.stop(t + 0.35);
+  }
+  ride() {
+    const l = this.land,
+      p = this.player;
+    if (l.mounted) {
+      l.mounted = undefined;
+      return;
+    }
+    const bike = l.bike(p.x, p.z, p.y);
+    if (bike) {
+      l.mounted = bike;
+      p.x = bike.x;
+      p.z = bike.z;
+      p.y = bike.y;
+      p.air = false;
+      this.sound(7);
+    }
+  }
+  aim(range: number) {
+    const p = this.player,
+      l = this.land;
+    let x = p.x,
+      z = p.z,
+      y = p.y;
+    for (let r = 0.5; r <= range; r += 0.5) {
+      const v = {
+        x: p.x - Math.sin(this.yaw) * r,
+        z: p.z - Math.cos(this.yaw) * r,
+        y: p.y + Math.max(0, -this.pitch * r),
+      };
+      if (l.collide(v, 0.55)) break;
+      x = v.x;
+      z = v.z;
+      y = Math.max(l.surface(x, v.y, z), v.y);
+    }
+    return { x, y, z };
+  }
   dash = 0;
   blinkBurst = false;
   cool = [0, 0, 0, 0, 0, 0];
@@ -149,6 +221,7 @@ export class Game {
     window.addEventListener("keydown", this.key);
     window.addEventListener("keyup", this.release);
     window.addEventListener("blur", this.clear);
+    if (location.hash === "#inspect") Object.assign(window, { sandbox: this });
     this.frame = requestAnimationFrame(this.loop);
   }
   resize = () => this.pipe.resize();
@@ -166,6 +239,7 @@ export class Game {
       this.jump();
     }
     if (e.code === "ShiftLeft" || e.code === "KeyQ") this.burst();
+    if (e.code === "KeyR") this.ride();
     if (e.code === "KeyF") this.flight();
     if (e.code === "KeyE") this.cast(6);
     if (/^Digit[1-6]$/.test(e.code)) this.cast(+e.code.slice(-1) - 1);
@@ -192,7 +266,12 @@ export class Game {
       r = role === "companion" ? 3 : 8;
     npc.x = this.player.x - r * Math.sin(a);
     npc.z = this.player.z - r * Math.cos(a);
-    npc.y = this.land.ground(npc.x, npc.z);
+    if (role !== "companion")
+      Object.assign(npc, this.aim(Math.max(8, oc.scale * 4)));
+    if (this.actors.some((v) => distance(v, npc) < 0.3))
+      npc.x += Math.sin(a - this.yaw) * 3 + 1;
+    npc.y = Math.max(npc.y, this.land.ground(npc.x, npc.z));
+    this.land.collide(npc, 0.55);
     this.actors.push(npc);
   }
   rewrite(data: Rewrite, reference?: OC) {
@@ -200,11 +279,13 @@ export class Game {
     if (d.reset) {
       Object.assign(this.world, defaults);
       this.land.destroyed.clear();
+      this.land.clearBuilds();
+      this.power = this.recharge = 1;
       this.equip(this.base);
       this.player.hp = 100;
       this.dash = 0;
       this.player.x = this.player.z = this.yaw = 0;
-      this.pitch = 0.103;
+      this.pitch = -0.072;
       this.zoom = 1;
       this.player.y = this.cameraY = this.land.ground(0, 0);
     }
@@ -227,6 +308,33 @@ export class Game {
       if (d[k] !== undefined) Object.assign(this.world, { [k]: d[k] });
     if (d.reset || d.biome || d.terrain !== undefined || d.hazard !== undefined)
       this.land.refresh();
+    this.power = d.power ?? this.power;
+    this.recharge = d.recharge ?? this.recharge;
+    if (d.destination) {
+      const [x, z, yaw] = {
+        north: [0, -117, 0],
+        south: [0, 117, Math.PI],
+        west: [-117, 0, Math.PI / 2],
+        east: [117, 0, -Math.PI / 2],
+        city: [0, 0, 0],
+        plains: [0, -195, 0],
+      }[d.destination];
+      Object.assign(this.player, {
+        x,
+        z,
+        y: this.land.ground(x, z),
+        vy: 0,
+        yaw,
+      });
+      this.yaw = yaw;
+      this.pitch = 0.04;
+      this.cameraY = this.player.y;
+    }
+    if (d.build) {
+      const target = this.aim(d.build === "bike" ? 3.5 : 10);
+      this.land.create(d.build, target.x, target.y, target.z);
+      this.fx(target, 1, "#55ddff", 0.65);
+    }
     if (d.spawn) {
       const boss = d.spawn === "boss";
       const template = reference || {
@@ -267,10 +375,11 @@ export class Game {
     if (reference && !d.spawn) Object.assign(patch, reference);
     if (Object.keys(patch).length)
       this.equip({ ...this.player.oc, ...patch }, false);
-    this.fx(this.player, 5, this.world.aura || "#ffdf81", 0.69);
+    if (d.element || (d.rig && !d.spawn))
+      this.fx(this.player, 5, this.world.aura || "#ffdf81", 0.45, 0.7);
     this.notify(
       Object.entries(d)
-        .filter(([k]) => k !== "count")
+        .filter(([k]) => k !== "count" && k !== "rig")
         .map(([k, v]) =>
           typeof v === "string"
             ? v || k + " off"
@@ -335,6 +444,7 @@ export class Game {
   burst(blink = this.player.oc.blink) {
     if (this.dash > 0) return;
     const p = this.player;
+    this.sound(7);
     this.dash = 0.68;
     this.blinkBurst = blink;
     this.fx(p, 1, elements[p.oc.element], 0.3);
@@ -376,7 +486,7 @@ export class Game {
     if (a.hp <= 0) {
       this.fx(a, 1, "#ffa8ad", 0.57);
       if (a === this.player) {
-        this.notify("Revived at the meadow");
+        this.notify("Revived in Neon City");
         a.hp = 100;
         a.shield = 5;
         a.x = a.z = 0;
@@ -391,8 +501,9 @@ export class Game {
       k = s?.kind ?? 6,
       color = s?.color || "#e4fcff";
     if ((i < 6 && this.cool[i] > 0) || (i === 6 && p.strike > 0.32)) return;
+    this.sound(k);
     if (i < 6) {
-      this.cool[i] = [1, 3, 8, 4, 5, 9][k];
+      this.cool[i] = [1, 3, 8, 4, 5, 9][k] * this.recharge;
       this.notify(s.name);
     }
     p.yaw = this.yaw;
@@ -405,7 +516,11 @@ export class Game {
     };
     this.fx(
       k === 4 ? target : p,
-      k,
+      /beam|laser/i.test(s?.name || "")
+        ? 10
+        : /shard/i.test(s?.name || "")
+          ? 11
+          : k,
       color,
       [0.59, 0.73, 1.9, 1.5, 1.28, 1.14, 0.34][k],
       scale,
@@ -433,7 +548,7 @@ export class Game {
     };
     for (const a of this.actors)
       if (a.role !== "companion" && reach(a)) {
-        this.hit(a, [34, 46, 0, 51, 80, 0, 23][k]);
+        this.hit(a, [34, 46, 0, 51, 80, 0, 23][k] * this.power);
         if (k === 3) {
           a.x = (a.x + p.x) / 2;
           a.z = (a.z + p.z) / 2;
@@ -471,7 +586,8 @@ export class Game {
     const sx = Math.sin(this.yaw),
       cz = Math.cos(this.yaw);
     const speed =
-      (dt * p.oc.speed * 6.45 * stride(p.oc.scale)) / Math.max(1, len);
+      (dt * p.oc.speed * (l.mounted ? 23 : 6.45) * stride(p.oc.scale)) /
+      Math.max(1, len);
     const boost =
       this.dash > 0.52 && !this.blinkBurst ? dt * 35 * p.oc.dash : 0;
     const dx = (ix * cz + iz * sx) * speed - boost * sx,
@@ -485,7 +601,11 @@ export class Game {
     if (Math.abs(p.x - l.ox) > 96 || Math.abs(p.z - l.oz) > 96)
       l.rebase(Math.round(p.x / 96) * 96, Math.round(p.z / 96) * 96);
     l.update(p.x, p.z);
-    let wall = false;
+    let wall =
+      l.collide(p, Math.min(1.4, p.oc.scale * 0.3)) && p.oc.wall && !!run;
+    if (boost > 0 && this.t % 0.04 < dt)
+      this.fx(p, 12, elements[p.oc.element], 0.36);
+
     for (const o of l.props) {
       const dist = distance(o, p);
       if (
@@ -542,7 +662,26 @@ export class Game {
       p.jumps = 0;
     }
     if (w.biome === "Volcanic" && floor < 0 && p.hurt <= 0) this.hit(p, 9);
-    p.update(l, this.t, dt, run);
+    p.update(l, this.t, dt, l.mounted ? 0 : run);
+    if (l.mounted) {
+      const bike = l.mounted;
+      bike.x = p.x;
+      bike.z = p.z;
+      bike.y = p.y;
+      bike.rotation.y = p.yaw;
+      p.body.position.y += 0.37 + Math.sin(this.t * 2.3) * 0.1;
+      for (const limb of p.body.limbs) {
+        limb.bone.rotation.x = limb.arm ? 1 : 1.23;
+        limb.knee.rotation.x = limb.arm ? 0.42 : -1.48;
+      }
+    }
+    for (const a of l.builds) {
+      const r = distance(a, p);
+      if (a.kind === "shrine" && r < 3 && p.y >= a.y + 3.5)
+        p.hp = Math.min(100, p.hp + dt * 18);
+      if (a.kind === "crystals" && r < 7)
+        this.cool = this.cool.map((c) => Math.max(0, c - dt * 2));
+    }
     for (const a of this.actors) {
       const ally = a.role === "companion";
       let target = p,
@@ -576,7 +715,15 @@ export class Game {
         this.fx(a, 6, ally ? "#66ffda" : "#ff6160", 0.43);
         this.hit(target, ally ? 19 : a.role === "boss" ? 18 : 8);
       }
-      a.y = l.ground(a.x, a.z) + (a.oc.hover ? 0.62 : 0);
+      l.collide(a, 0.42);
+      a.y = l.surface(a.x, a.y, a.z) + (a.oc.hover ? 0.62 : 0);
+      if (a.oc.fly) a.y = Math.max(a.y, target.y);
+      const gap = distance(p, a),
+        min = Math.min(3, 0.46 * (p.oc.scale + a.oc.scale));
+      if (gap < min && gap > 0.001 && Math.abs(a.y - p.y) < 2) {
+        a.x += ((a.x - p.x) * (min - gap)) / gap;
+        a.z += ((a.z - p.z) * (min - gap)) / gap;
+      }
       a.update(l, this.t, dt, walk ? 1 : 0);
     }
     this.actors = this.actors.filter((a) => {
@@ -635,7 +782,7 @@ export class Game {
     const r = (p.oc.plan === "humanoid" ? 5.34 : 6.72) * scale * this.zoom;
     const target = new T.Vector3(
       p.x - this.land.ox,
-      this.cameraY + scale * 1.43,
+      this.cameraY + scale * 1.66,
       p.z - this.land.oz,
     );
     cam.position.set(
@@ -651,7 +798,6 @@ export class Game {
       cam.position.y,
     );
     cam.lookAt(target);
-    this.pipe.draw(this.world, this.t);
     this.frames++;
     this.period += Math.min(seconds, 1);
     if (this.period > 1.5) {
@@ -668,6 +814,22 @@ export class Game {
       }
       this.frames = this.period = 0;
     }
+    // Shorten the camera boom at solid walls.
+    const endpoint = cam.position.clone();
+    for (let i = 1; i <= 12; i++) {
+      const probe = target.clone().lerp(endpoint, i / 12);
+      if (
+        this.land.collide(
+          { x: probe.x + this.land.ox, z: probe.z + this.land.oz, y: probe.y },
+          0.12,
+        )
+      ) {
+        cam.position.copy(target).lerp(endpoint, Math.max(0.1, (i - 1) / 12));
+        break;
+      }
+    }
+    this.land.animate(this.t);
+    this.pipe.draw(this.world, this.t);
     if (now - this.lastUI > 110) {
       this.lastUI = now;
       const h = Math.floor(this.world.hour * 60);
@@ -675,9 +837,17 @@ export class Game {
         .filter((v) => v.role !== "companion" && distance(p, v) < 60)
         .sort((a, b) => distance(p, a) - distance(p, b))[0];
       this.status({
+        bike: this.land.mounted
+          ? "Dismount"
+          : this.land.bike(p.x, p.z, p.y)
+            ? "Ride"
+            : "",
         hp: p.hp,
         weather: this.world.weather,
-        biome: this.world.biome,
+        biome:
+          Math.max(Math.abs(p.x), Math.abs(p.z)) < 132
+            ? "Neon City"
+            : this.world.biome,
         fly: p.air,
         hour: [Math.floor(h / 60), h % 60]
           .map((v) => String(v).padStart(2, "0"))
@@ -693,6 +863,7 @@ export class Game {
     }
   };
   photoSave() {
+    this.land.animate(this.t);
     this.pipe.draw(this.world, this.t);
     const link = document.createElement("a");
     link.download = "AETHER-" + Date.now() + ".png";
@@ -712,6 +883,8 @@ export class Game {
         o.material.dispose();
       }
     });
+    this.audio?.close();
+    this.land.city.textures.forEach((t) => t.dispose());
     pipe.buffer.dispose();
     pipe.cloudTexture.dispose();
     pipe.final.geometry.dispose();

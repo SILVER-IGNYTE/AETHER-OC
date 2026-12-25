@@ -205,7 +205,13 @@ const names = {
   spells: "Signature Spells",
 };
 const examples = [
-  "Starfall over a snowy meadow",
+  "Spawn a rideable hover-bike",
+  "Build a floating shrine island",
+  "Create a crystal forest",
+  "Summon a giant crimson dragon",
+  "Go to north gate",
+  "Go to plains",
+  "Go to city",
   "Sakura forest, sunset, 0.35x gravity",
   "Crimson eclipse, spawn a dragon boss",
   "Give me flight, blink and a fire aura",
@@ -336,7 +342,7 @@ function App() {
         await enter(actor);
         notify(actor.name + " joined your roster");
       } else {
-        const data = response || parse(text);
+        const data = { ...parse(text), ...response };
         if (!Object.keys(data).length && !images.some(Boolean))
           return error(
             "No matching rule. Try a weather, biome, movement, color or spawn command.",
@@ -636,6 +642,11 @@ function App() {
               {oc.element} <span>✦</span> Spells
             </button>
           </div>
+          {info?.bike && (
+            <button className="ride" onClick={gameAction((g) => g.ride())}>
+              {info.bike}
+            </button>
+          )}
           <div className="actions">
             <button
               className="slash"
@@ -1031,6 +1042,14 @@ function App() {
                     purple sky, 0.5x gravity, speed 2x, triple jump, spawn 2
                     rivals”. Try clear, starfall, thunderstorm, crimson eclipse
                     or zero gravity. Use “dismiss” or “reset” to start fresh.
+                  </p>
+                  <h3>Build and travel</h3>
+                  <p>
+                    Try “Go to north gate” or “Go to plains”. Summon a
+                    hover-bike and tap Ride or press R. Land on a floating
+                    shrine to heal, or enter a crystal forest to recharge spells
+                    faster. Use “spell power 2x, cooldown 0.5x” to change
+                    combat.
                   </p>
                   <h3>Make an OC</h3>
                   <p>

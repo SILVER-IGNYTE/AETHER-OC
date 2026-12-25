@@ -1085,3 +1085,86 @@ output {
     max-width: 48vw;
   }
 }
+
+.title-screen:before {
+  background:
+    radial-gradient(ellipse at 22% 44%, #0c174024 6%, transparent 47%),
+    linear-gradient(0deg, #040b2b91, transparent 22%);
+}
+.title-screen nav .round,
+.title-screen .start button:not(.primary) {
+  color: #d4efff;
+  background: #0a143ce8;
+  border-color: #8cc8f9;
+  box-shadow:
+    inset 0 0 0 3px #182956,
+    inset 0 0 0 4px #79afff69,
+    0 4px 16px #080f3f80;
+}
+.home h1 {
+  background: linear-gradient(#fff 30%, #c3e7ff 72%, #80cfff);
+  background-clip: text;
+  filter: drop-shadow(0 0 18px #5086ff55);
+}
+.home .crest {
+  filter: drop-shadow(0 0 8px #5ddeff);
+}
+.home p {
+  color: #e5f2ff;
+}
+.home .ornament {
+  color: #ffde92;
+}
+.home .ornament i {
+  background: linear-gradient(90deg, transparent, #ffdb9d);
+}
+.home .start .primary:before {
+  background: linear-gradient(107deg, #3154a2, #613bb6, #274a96);
+}
+.home .start button:not(.primary):before {
+  background: #091741;
+}
+.home .start button:not(.primary) {
+  background: #5adfff;
+}
+.home .start button:not(.primary):after {
+  border-color: #6dbeff8f;
+}
+.home .start {
+  filter: drop-shadow(0 0 12px #3872ff68);
+}
+.hud .imagine,
+.hud .round,
+.actions button,
+.spells button:not(.spell-label) {
+  border-color: #b3edffcc;
+  box-shadow:
+    inset 0 0 0 3px #0c164981,
+    inset 0 0 0 4px #70d6ff6b,
+    0 0 12px #1235ae66;
+  background: linear-gradient(#13285ace, #0a123ad9);
+}
+.hud .imagine svg {
+  color: #79e9ff;
+}
+.hud .ride {
+  position: absolute;
+  left: 50%;
+  bottom: 26%;
+  transform: translateX(-50%);
+  border-radius: 24px;
+  padding: 11px 32px;
+  background: #152657ed;
+  border: 1px solid #66e5ff;
+  color: white;
+}
+@media (orientation: portrait) {
+  .title-screen:before {
+    background: linear-gradient(
+      transparent 28%,
+      #030b2daa 59%,
+      #0a0e36e0 87%,
+      #121637a6
+    );
+  }
+}

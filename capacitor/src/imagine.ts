@@ -22,6 +22,7 @@ export const plans = [
   "dragon",
   "serpent",
   "construct",
+  "mech",
 ] as const;
 type Plan = (typeof plans)[number];
 export const elements: Record<string, string> = {
@@ -107,6 +108,8 @@ export type OC = Moves & {
   width: number;
   depth: number;
   profile: number[];
+  sideProfile?: number[];
+  bands?: string[];
   element: string;
   spells: Spell[];
   description: string;
@@ -133,11 +136,11 @@ export const defaults = {
   biome: biomes[0] as (typeof biomes)[number],
   gravity: 1,
   timeScale: 1,
-  hour: 9,
+  hour: 19,
   sky: "",
   sun: "",
   hazard: "",
-  terrain: 1,
+  terrain: 0,
   aura: "",
   wind: 1,
 };
@@ -146,6 +149,10 @@ export type Rewrite = Partial<
   World &
     Moves & {
       spawn: string;
+      build: "bike" | "shrine" | "crystals";
+      destination: "north" | "east" | "south" | "west" | "plains" | "city";
+      power: number;
+      recharge: number;
       count: number;
       reset: boolean;
       dismiss: boolean;
@@ -210,7 +217,7 @@ function movement(t: string) {
       t.replace(/(?:time|game) speed/g, "dilation"),
       "(?:movement |run )?speed",
     ) ??
-    (/supersonic|light speed/.test(t)
+    (/hyper.speed|hyperspeed|supersonic|light speed/.test(t)
       ? 6
       : /super fast|super speed|high.speed|very fast/.test(t)
         ? 3
@@ -248,7 +255,10 @@ export function spells(t: string, el: string) {
   const named = t
     .match(/(?:spells?|abilities|skills)\s*[:=]\s*([^.;\n]+)/i)?.[1]
     .split(/,|\|| and /i);
-  return spellKinds.map((suffix, i) => {
+  const kinds = [...spellKinds];
+  if (/beam|laser/i.test(t)) kinds[0] = "Beam";
+  if (/shards?|crystal/i.test(t)) kinds[4] = "Shards";
+  return kinds.map((suffix, i) => {
     const name =
       named?.[i]?.trim() || el[0].toUpperCase() + el.slice(1) + " " + suffix;
     const j = [
@@ -256,7 +266,7 @@ export function spells(t: string, el: string) {
       /nova|blast|wave|burst/,
       /ward|shield|barrier|guard/,
       /vortex|tornado|cyclone|whirl/,
-      /meteor|rain|comet/,
+      /meteor|rain|comet|shard/,
       /heal|bloom|mend|cure/,
     ].findIndex((r) => r.test(name.toLowerCase()));
     return {
@@ -268,7 +278,22 @@ export function spells(t: string, el: string) {
 }
 export function parse(text: string): Rewrite {
   const t = numberWords(text.toLowerCase().replaceAll("–", "-"));
-  const p: Rewrite = movement(t);
+  const p: Rewrite = movement(t.replace(/hover[ -]?bike/g, "bike"));
+  if (/hover[ -]?bike|motorbike|motorcycle/.test(t)) p.build = "bike";
+  if (/shrine|floating island|sky island/.test(t)) p.build = "shrine";
+  if (/crystal(?:line)? (forest|grove)|forest of crystals/.test(t))
+    p.build = "crystals";
+  const dest = t.match(
+    /(?:travel|warp|go|take me|teleport|fly) (?:to )?(?:the )?(north|south|east|west|plains|city)\b/,
+  );
+  if (dest) {
+    p.destination = dest[1] as Rewrite["destination"];
+    if (!t.includes("blink")) delete p.blink;
+  }
+  const power = multiplier(t, "spell power|damage"),
+    recharge = multiplier(t, "cooldowns?|recharge");
+  if (power !== undefined) p.power = power;
+  if (recharge !== undefined) p.recharge = recharge;
   if (/reset|restore defaults|start over/.test(t)) p.reset = true;
   if (
     /dismiss|clear (?:all )?(?:enemies|npcs|companions)|remove (?:all )?(?:boss|rival)/.test(
@@ -316,7 +341,7 @@ export function parse(text: string): Rewrite {
     if (r.test(t)) p.weather = weathers[i];
   });
   biome.forEach((r, i) => {
-    if (r.test(t)) p.biome = biomes[i];
+    if (r.test(t) && !(p.build === "crystals" && i === 5)) p.biome = biomes[i];
   });
   if (p.weather === "Starfall") p.hour = 22;
   for (const [h, r] of [
@@ -379,7 +404,14 @@ export function parse(text: string): Rewrite {
   ) {
     const rig = traits(t, 1, [], 0);
     if (p.spawn === "boss") rig.scale = Math.max(rig.scale, 2.6);
-    p.rig = rig;
+    const hue = t.match(new RegExp(colorPattern))?.[1];
+    p.rig = {
+      ...rig,
+      name: rig.plan[0].toUpperCase() + rig.plan.slice(1),
+      ...(hue
+        ? { palette: [colors[hue] || hue, "#ff7843", "#ffc586", "#ffd560"] }
+        : {}),
+    };
   }
   if (
     el &&
@@ -388,12 +420,18 @@ export function parse(text: string): Rewrite {
     p.element = el;
     p.aura ??= elements[el];
   }
-  if (p.element || /spells?\s*[:=]|abilities\s*[:=]/i.test(text))
+  if (
+    p.element ||
+    /beam|shards?|laser/i.test(text) ||
+    /spells?\s*[:=]|abilities\s*[:=]/i.test(text)
+  )
     p.spells = spells(text, el || "wind");
   return p;
 }
 // Whitelist the entire protocol. A model response can only change data, never execute code.
 const limits: Record<string, [number, number]> = {
+  power: [0.1, 30],
+  recharge: [0, 10],
   gravity: [0, 8],
   speed: [0.1, 10],
   timeScale: [0.05, 4],
@@ -446,6 +484,8 @@ export function sanitize(raw: any, oc = false) {
     biome: biomes,
     element: Object.keys(elements),
     plan: plans,
+    build: ["bike", "shrine", "crystals"],
+    destination: ["city", "north", "south", "east", "west", "plains"],
     spawn: ["boss", "rival", "companion"],
     hazard: ["", "fire", "spikes"],
   }))
@@ -528,7 +568,7 @@ export async function compile(
 ) {
   const gem = s.provider === "Gemini";
   const rig =
-    "OC object: name, optional bindings mapping swipe directions up/down/left/right to jump, dash, blink, fly, spell1 through spell6, plan (humanoid|beast|dragon|serpent|construct), scale (1 = 2m), wings, tails, legs, arms (counts), horns, ears, blade (bool), hair (length 0..2), width, depth (multipliers), palette [body,accent,hair,metal] in #rrggbb, parts array (up to 32 extra details, each {shape:orb|box|spike|gem,pos:[x,y,z],size:[x,y,z],color:#rrggbb}, y up, center at hips 1m high, forward -z, sizes full dimensions).";
+    "OC object: name, optional bindings mapping swipe directions up/down/left/right to jump, dash, blink, fly, spell1 through spell6, plan (humanoid|beast|dragon|serpent|construct|mech), scale (1 = 2m), wings, tails, legs, arms (counts), horns, ears, blade (bool), hair (length 0..2), width, depth (multipliers), palette [body,accent,hair,metal] in #rrggbb, parts array (up to 32 extra details, each {shape:orb|box|spike|gem,pos:[x,y,z],size:[x,y,z],color:#rrggbb}, y up, center at hips 1m high, forward -z, sizes full dimensions).";
   const instruction =
     "Return only a JSON object describing " +
     (oc
@@ -539,7 +579,7 @@ export async function compile(
         weathers +
         "; biome options " +
         biomes +
-        "; optional reset, heal, dismiss (boolean), spawn (boss|companion|rival), count, hazard (spikes|fire), sky,sun,aura colors #rrggbb, optional rig for new actor or player: " +
+        "; optional build (bike|shrine|crystals), destination (city|north|south|east|west|plains), power and recharge (spell damage and cooldown multipliers), reset, heal, dismiss (boolean), spawn (boss|companion|rival), count, hazard (spikes|fire), sky,sun,aura colors #rrggbb, optional rig for new actor or player: " +
         rig) +
     " Also supports movement " +
     JSON.stringify(moves) +
@@ -642,9 +682,11 @@ async function measure(src: string) {
   ctx.drawImage(img, 0, 0, 96, 96);
   const d = ctx.getImageData(0, 0, 96, 96).data;
   const hist = new Map<number, number>(),
+    shades: string[] = [],
     rows: number[] = [],
     runs: number[] = [];
   for (let y = 0; y < 96; y++) {
+    const strip = new Map<number, number>();
     let l = 96,
       r = -1,
       run = 0,
@@ -669,9 +711,17 @@ async function measure(src: string) {
         ((d[i + 1] & 224) + 16) * 256 +
         (d[i + 2] & 224) +
         16;
+      strip.set(key, (strip.get(key) || 0) + 1);
       hist.set(key, (hist.get(key) || 0) + 1);
     }
     if (r >= l) {
+      shades.push(
+        "#" +
+          [...strip]
+            .sort((a, b) => b[1] - a[1])[0][0]
+            .toString(16)
+            .padStart(6, "0"),
+      );
       rows.push(r - l + 1);
       runs.push(run);
     }
@@ -689,14 +739,19 @@ async function measure(src: string) {
     aspect: ((max / rows.length) * img.width) / img.height,
     profile,
     palette,
+    bands: profile.map(
+      (_, i) => shades[Math.floor(((i + 0.5) * shades.length) / 16)],
+    ),
+    crown: runs[Math.floor(0.1 * runs.length)],
     feet: runs[Math.floor(runs.length * 0.88)],
   };
 }
 function traits(t: string, aspect: number, profile: number[], feet: number) {
   const count = (key: string, d: number) =>
     +(t.match(new RegExp("(\\d+)[ -]" + key))?.[1] ?? d);
-  const plan: Plan =
-    /construct|geometric|orb\b|cube|golem|crystal familiar/.test(t)
+  const plan: Plan = /mecha?\b|robot|android\b/.test(t)
+    ? "mech"
+    : /construct|geometric|orb\b|cube|golem|crystal familiar/.test(t)
       ? "construct"
       : /eastern dragon|serpent|snake|wyrm/.test(t)
         ? "serpent"
@@ -715,7 +770,7 @@ function traits(t: string, aspect: number, profile: number[], feet: number) {
                   : aspect > 0.82 && feet < 2
                     ? "construct"
                     : "humanoid";
-  const human = plan === "humanoid",
+  const human = plan === "humanoid" || plan === "mech",
     geo = plan === "construct",
     snake = plan === "serpent",
     dragon = plan === "dragon";
@@ -792,7 +847,31 @@ export async function summon(
       ) || [],
     aspect = front?.aspect || 0.43;
   const t = numberWords(text.toLowerCase());
-  const tr = traits(t.split(/spells?:/)[0], aspect, profile, front?.feet || 0);
+  const tr = traits(
+    (extra.plan || "") + " " + t.split(/spells?:/)[0],
+    aspect,
+    profile,
+    front?.feet || 0,
+  );
+  if (front) {
+    if (front.crown === 2 && profile[0] < 0.76 && !/no horns|no ears/.test(t))
+      tr.ears = true;
+    const back = views[2]?.profile;
+    if (
+      back &&
+      back[4] > 0.89 &&
+      back[10] < 0.52 &&
+      !tr.wings &&
+      !/wingless|no wings/.test(t)
+    ) {
+      tr.wings = 2;
+      tr.fly = true;
+    }
+    if (views[3] && views[3].aspect < 0.23 && !/unarmed/.test(t))
+      tr.blade = true;
+    if (front.feet >= 4 && front.feet <= 8 && !/leg|humanoid/.test(t))
+      tr.legs = front.feet;
+  }
   const controls: Record<string, string> = {};
   for (const m of t.matchAll(
     /(?:swipe|flick)\s+(up|down|left|right)\s+(?:(?:to|for|casts?|use|activates?|triggers?)\s+|[:=]\s*)*(blink|dash|jump|fly|flight|spell\s*[1-6])/g,
@@ -811,10 +890,18 @@ export async function summon(
     ]),
   ];
   const palette = [
-    tint(t, "armor|body|fur|coat|dress") || swatches[0] || "#253967",
-    tint(t, "cape|accent|wings") || swatches[1] || elements[el],
-    tint(t, "hair|mane") || swatches[2] || "#ebedff",
-    swatches[3] || "#ffcc69",
+    tint(t, "armor|body|fur|coat|dress") ||
+      named[0] ||
+      front?.bands[6] ||
+      swatches[0] ||
+      "#253967",
+    tint(t, "cape|accent|wings") ||
+      named[1] ||
+      views[2]?.bands[6] ||
+      swatches[1] ||
+      elements[el],
+    tint(t, "hair|mane") || front?.bands[1] || swatches[2] || "#ebedff",
+    views[3]?.palette[0] || swatches[3] || "#ffcc69",
   ];
   const name =
     text.match(
@@ -825,7 +912,8 @@ export async function summon(
       beast: "Kiri",
       dragon: "Vesper",
       serpent: "Shen",
-      construct: "Prism",
+      construct: "Halo",
+      mech: "Vector",
     }[tr.plan];
   const id = crypto.randomUUID?.() || String(Date.now());
   return {
@@ -833,6 +921,8 @@ export async function summon(
     name,
     bindings: controls,
     profile,
+    sideProfile: views[1]?.profile,
+    bands: front?.bands,
     parts: [],
     description: text,
     image: images.find(Boolean),

@@ -32,7 +32,7 @@ try {
   );
   await page.goto("http://127.0.0.1/play");
   await page.getByRole("button", { name: "Enter World" }).tap();
-  await page.getByText(/Meadow · Clear/).waitFor();
+  await page.getByText(/Neon City · Clear/).waitFor();
   await page.getByRole("button", { name: "Settings" }).tap();
   await page.locator("input[type=checkbox]").check();
   await page.getByText("Save settings").tap();

@@ -23,7 +23,7 @@ vec3 sky(vec3 d){
  vec2 uv=vec2(1.-abs(fract(u)*2.-1.),clamp(d.y*1.51+.083,0.,1.));
  vec3 cloud=texture2D(clouds,uv).rgb;
  cloud=mix(cloud,vec3(.04,.2,.58),smoothstep(.52,.9,d.y));
- vec3 c=mix(cloud*vec3(.11,.16,.36),cloud,day)*skyTint;
+ vec3 c=mix(cloud*vec3(.22,.24,.56),cloud,day)*skyTint;
  c=mix(horizon(),c,smoothstep(-.04,.12,d.y));
  float mu=max(dot(sunDir,d),0.);
  float disc=smoothstep(.9987,.99895,mu);
@@ -61,7 +61,7 @@ void main(){
  vec3 base=mix(col*vec3(.52,.57,.76),col*vec3(1.06,1.03,.96),ramp);
  float rim=pow(1.-clamp(abs(dot(n,v)),0.,1.),3.);
  float spec=smoothstep(.92,.947,dot(n,normalize(sunDir+v)));
- vec3 c=base*mix(vec3(.32,.39,.65),vec3(1.),day)*mix(vec3(1.),skyTint,.28);
+ vec3 c=base*mix(vec3(.64,.67,.91),vec3(1.),day)*mix(vec3(1.),skyTint,.28);
  c+=max(0.,glossy)*(.44*spec*sunColor+rim*vec3(.19,.25,.38));
  if(glossy>1.4)c=col*1.7;
  gl_FragColor=vec4(atmosphere(c+flash*.45,world),1.);
@@ -95,7 +95,7 @@ void main(){
 export const rgb = (s: string) => new T.Color(s).convertLinearToSRGB();
 export class Pipeline {
   renderer: T.WebGLRenderer;
-  camera = new T.PerspectiveCamera(53, 1, 0.04, 600);
+  camera = new T.PerspectiveCamera(59, 1, 0.04, 600);
   scene = new T.Scene();
   cloudTexture = new T.TextureLoader().load("./clouds.webp");
   u = {
@@ -254,13 +254,16 @@ export function particles(n: number, weather = false) {
  else if(kind<5.5){p=axis*r*1.6;p.y=3.*fract(h+t);}
  else if(kind<6.5){float b=(r-.5)*2.8+t*3.-1.5;p=vec3(sin(b)*(2.+h*.5),1.+sin(b)*.65,-cos(b)*(2.+h*.5));}
  else if(kind<7.5){p=axis*(.56+r*.16);p.y=1.8*fract(h+t*.46);energy=.7*(1.-p.y*.5);}
+ else if(kind>11.5){p=vec3((r-.5)*.57,h*1.5,t*2.);energy*=.5;}
+ else if(kind>10.5){float b=floor(a*1.9)*.524;p=vec3(cos(b),0.,sin(b))*(.5+4.*t);p.y=(1.-t)*(h*2.+2.);}
+ else if(kind>9.5){p=axis*.15+vec3(0.,1.,-17.*r);energy*=1.6;}
  else {p=(position-.5)*vec3(56.,32.,56.);p.y=(fract(h-t*(kind<8.5?.85:.24))-.45)*32.;p.x+=(kind>8.5?.65:.08)*p.y;energy=.8;}
  vec4 v=modelViewMatrix*vec4(p,1.);
  gl_Position=projectionMatrix*v;
  gl_PointSize=clamp(size*(kind>7.5?90.:55.)/max(.1,-v.z),1.,64.);
  }`,
     fragmentShader: `uniform vec3 tone;uniform float kind;varying float energy;
- void main(){vec2 q=gl_PointCoord-.5;if(kind>7.5){q.x+=(kind>8.5?.65:.08)*q.y;q.x*=5.;}
+ void main(){vec2 q=gl_PointCoord-.5;if(kind>7.5&&kind<9.5){q.x+=(kind>8.5?.65:.08)*q.y;q.x*=5.;}
  float a=max(0.,1.-length(q)*2.);gl_FragColor=vec4(tone*2.,a*energy);}`,
   });
   const obj = new T.Points(geo, material);

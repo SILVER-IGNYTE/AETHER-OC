@@ -9,6 +9,7 @@ export class Rig extends T.Group {
   limbs: { bone: T.Group; knee: T.Group; phase: number; arm: boolean }[] = [];
   wings: T.Group[] = [];
   chains: { bone: T.Group; v: number; rest: number; hair: boolean }[] = [];
+  eyes = new T.Group();
   phase = 0;
   constructor(
     public oc: OC,
@@ -25,7 +26,70 @@ export class Rig extends T.Group {
     this.add(this.torso);
     this.torso.position.y = 1;
     const b = new Batch();
-    if (human) {
+    const mech = o.plan === "mech";
+    if (mech) {
+      for (let i = 0; i < 5; i++) {
+        b.band(
+          i % 2 ? gold : base,
+          [0, i * 0.122 - 0.15, 0],
+          0.29 + 0.033 * i,
+          0.263 + 0.025 * i,
+          0.136,
+          0.67,
+          0.74,
+        );
+      }
+      b.shape("rock", hair, [0, 0.66, 0], [0.54, 0.54, 0.51], undefined, 0.72);
+      b.shape(
+        "orb",
+        accent,
+        [0, 0.68, -0.211],
+        [0.43, 0.087, 0.105],
+        undefined,
+        2,
+      );
+      for (const d of [-1, 1]) {
+        b.shape(
+          "gem",
+          gold,
+          [d * 0.216, 0.876, 0],
+          [0.124, 0.55, 0.21],
+          [0, 0, -d * 0.31],
+        );
+        b.shape(
+          "rock",
+          base,
+          [d * 0.43, 0.33, 0],
+          [0.46, 0.42, 0.56],
+          undefined,
+          0.81,
+        );
+        b.shape(
+          "rod",
+          gold,
+          [d * 0.23, 0.13, 0.31],
+          [0.26, 0.76, 0.23],
+          [0.2, 0, 0],
+          0.68,
+        );
+        b.shape(
+          "gem",
+          accent,
+          [d * 0.23, -0.36, 0.27],
+          [0.155, 0.61, 0.16],
+          undefined,
+          2,
+        );
+      }
+      b.shape(
+        "ring",
+        accent,
+        [0, 0.24, 0.284],
+        [0.36, 0.36, 0.36],
+        undefined,
+        2,
+      );
+    } else if (human) {
       b.band(base, [0, 0.14, 0], 0.204, 0.14, 0.39, 0.78);
       b.band(white, [0, 0.323, 0], 0.22, 0.197, 0.14, 0.75, 0.25);
       b.band(gold, [0, 0.39, 0], 0.21, 0.227, 0.022, 0.76, 0.85);
@@ -37,38 +101,52 @@ export class Rig extends T.Group {
       b.shape("rod", skin, [0, 0.49, 0], [0.127, 0.25, 0.13]);
       b.shape("orb", skin, [0, 0.676, -0.016], [0.409, 0.46, 0.389]);
       for (const side of [-1, 1]) {
-        b.shape(
+        const eye = new Batch();
+        eye.shape(
           "orb",
           white,
           [side * 0.085, 0.663, -0.19],
           [0.101, 0.096, 0.035],
           [0, -side * 0.32, 0],
         );
-        b.shape(
+        eye.shape(
           "orb",
           base,
           [side * 0.086, 0.662, -0.205],
           [0.062, 0.09, 0.02],
         );
-        b.shape(
+        eye.shape(
           "orb",
           accent,
           [side * 0.086, 0.65, -0.21],
           [0.048, 0.055, 0.019],
         );
-        b.shape(
+        eye.shape(
           "orb",
           white,
           [side * 0.077, 0.68, -0.22],
           [0.019, 0.022, 0.012],
         );
-        b.shape(
+        eye.shape(
           "orb",
           base,
           [side * 0.092, 0.706, -0.2],
           [0.113, 0.018, 0.016],
           [0, -side * 0.35, side * 0.12],
         );
+        eye.shape(
+          "orb",
+          gold,
+          [side * 0.088, 0.638, -0.221],
+          [0.024, 0.012, 0.006],
+          undefined,
+          1.2,
+        );
+        const eyeMesh = eye.mesh(mat);
+        eyeMesh.position.y = -0.66;
+        this.eyes.add(eyeMesh);
+        this.eyes.position.y = 0.66;
+        this.torso.add(this.eyes);
         b.shape(
           "gem",
           gold,
@@ -216,7 +294,19 @@ export class Rig extends T.Group {
         this.chains.push({ bone: cape, v: 0, rest: d * 0.02, hair: true });
       }
     } else if (geo) {
-      b.shape("gem", base, [0, 0, 0], [0.93, 1.55, 0.93], undefined, 0.67);
+      b.shape("orb", accent, [0, 0, 0], [0.62, 0.62, 0.62], undefined, 2);
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        b.strand(
+          base,
+          [
+            [0, -0.7, 0],
+            [0.49 * Math.cos(a), 0, 0.49 * Math.sin(a)],
+            [0, 0.7, 0],
+          ],
+          0.095,
+        );
+      }
       b.shape("ring", gold, [0, 0, 0], [1.5, 1.5, 1.5], [0, 0.55, 0.5], 0.75);
       b.shape("ring", accent, [0, 0, 0], [1.4, 1.4, 1.4], [0, -0.65, 0], 2);
       for (let i = 0; i < 6; i++)
@@ -320,25 +410,40 @@ export class Rig extends T.Group {
           0.079,
         );
     }
+    // Cross-sections combine frontal width, side depth and vertical color bands.
     if (o.profile.length) {
-      // Revolve the measured contour into a fitted shell with independent side depth.
-      const profile = o.profile
-        .map(
-          (r, i) =>
-            new T.Vector2(
-              Math.max(0.035, r) * (human ? 0.24 : 0.5),
-              (0.5 - i / 15) * (human ? 0.77 : 1.42),
-            ),
-        )
-        .reverse();
-      b.shape(
-        new T.LatheGeometry(profile, 16),
-        base,
-        [0, human ? 0.07 : 0, 0],
-        [1, 1, human ? 0.75 : 1],
-        undefined,
-        0.38,
-      );
+      const shell = new T.BufferGeometry(),
+        points: number[] = [],
+        indices: number[] = [];
+      const vertical = human || mech || geo;
+      for (let row = 0; row < 16; row++) {
+        const u = row / 15;
+        const width =
+          (0.45 + 0.55 * o.profile[row]) *
+          (human ? 0.255 : mech ? 0.45 : geo ? 0.41 : 0.425);
+        const depth =
+          (0.48 + 0.52 * (o.sideProfile?.[row] ?? o.profile[row])) *
+          (human ? 0.19 : mech ? 0.34 : 0.46);
+        for (let k = 0; k < 24; k++) {
+          const angle = (k * Math.PI) / 12,
+            idx = row * 24 + k,
+            next = row * 24 + ((k + 1) % 24);
+          const x = width * Math.cos(angle),
+            z = depth * Math.sin(angle);
+          if (vertical)
+            points.push(
+              x,
+              (0.5 - u) * (human ? 0.71 : mech ? 0.64 : 1.06) + 0.05,
+              z,
+            );
+          else points.push(x, z, (u - 0.5) * 1.3);
+          if (row) indices.push(idx - 24, idx, next, next, next - 24, idx - 24);
+        }
+      }
+      shell.setAttribute("position", new T.Float32BufferAttribute(points, 3));
+      shell.setIndex(indices);
+      shell.computeVertexNormals();
+      b.shape(shell, base, [0, 0, 0], [1, 1, 1], undefined, 0.44);
     }
     for (const p of o.parts)
       b.shape(p.shape, p.color, p.pos as V, p.size as V, undefined, 0.45);
@@ -351,12 +456,14 @@ export class Rig extends T.Group {
         knee = new T.Group(),
         upper = new Batch(),
         lower = new Batch();
-      const z = human
-        ? Math.floor(j / 2) * 0.125
-        : (Math.floor(j / 2) / Math.max(1, Math.ceil(o.legs / 2) - 1) - 0.5) *
-          1.07;
+      const z =
+        human || mech
+          ? Math.floor(j / 2) * 0.125
+          : (Math.floor(j / 2) / Math.max(1, Math.ceil(o.legs / 2) - 1) - 0.5) *
+            1.07;
       pivot.position.set(
-        d * (human ? (arm ? 0.234 : 0.107) : 0.272),
+        d *
+          (mech ? (arm ? 0.43 : 0.18) : human ? (arm ? 0.234 : 0.107) : 0.272),
         arm ? 0.328 - 0.126 * Math.floor(j / 2) : -0.04,
         z,
       );
@@ -427,6 +534,42 @@ export class Rig extends T.Group {
         blade.add(s.mesh(mat));
         knee.add(blade);
       }
+      if (mech) {
+        upper.shape(
+          "rock",
+          hair,
+          [0, -l * 0.43, 0],
+          [0.32, l, 0.29],
+          undefined,
+          0.74,
+        );
+        lower.shape(
+          "rod",
+          accent,
+          [0, -l * 0.23, 0],
+          [0.23, 0.09, 0.23],
+          undefined,
+          2,
+        );
+        lower.shape(
+          "rock",
+          base,
+          [0, -l * 0.79, 0],
+          [0.32, l * 0.68, 0.38],
+          undefined,
+          0.6,
+        );
+      }
+      if (o.bands?.length)
+        lower.band(
+          o.bands[arm ? 8 : 13],
+          [0, -l * 0.53, 0],
+          r * 1.04,
+          r * 0.88,
+          l * 0.3,
+          1,
+          0.54,
+        );
       pivot.add(upper.mesh(mat));
       knee.add(lower.mesh(mat));
       this.limbs.push({
@@ -510,6 +653,8 @@ export class Rig extends T.Group {
     air: boolean,
     strike: number,
   ) {
+    this.eyes.scale.y =
+      1 - 0.95 * Math.pow(Math.max(0, Math.cos(t * 1.69)), 420);
     this.phase += dt * (running ? 11 : 2);
     this.torso.position.y =
       1 +
