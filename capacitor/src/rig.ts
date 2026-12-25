@@ -10,6 +10,7 @@ export class Rig extends T.Group {
   wings: T.Group[] = [];
   chains: { bone: T.Group; v: number; rest: number; hair: boolean }[] = [];
   eyes = new T.Group();
+  orbitals: T.Mesh[] = [];
   phase = 0;
   constructor(
     public oc: OC,
@@ -307,17 +308,40 @@ export class Rig extends T.Group {
           0.095,
         );
       }
-      b.shape("ring", gold, [0, 0, 0], [1.5, 1.5, 1.5], [0, 0.55, 0.5], 0.75);
-      b.shape("ring", accent, [0, 0, 0], [1.4, 1.4, 1.4], [0, -0.65, 0], 2);
-      for (let i = 0; i < 6; i++)
-        b.shape(
-          "gem",
-          hair,
-          [Math.cos(i * 1.047) * 0.8, 0, Math.sin(i * 1.047) * 0.8],
-          [0.17, 0.45, 0.17],
-          undefined,
-          1,
-        );
+      for (let i = 0; i < 8; i++) {
+        const component = new Batch();
+        if (i < 2) {
+          const diameter = 1.5 + i * 0.3;
+          component.shape(
+            "ring",
+            i ? accent : gold,
+            [0, 0, 0],
+            [diameter, diameter, diameter],
+            undefined,
+            i ? 2 : 0.75,
+          );
+        } else {
+          component.shape(
+            "gem",
+            hair,
+            [0, 0, 0],
+            [0.17, 0.45, 0.17],
+            undefined,
+            1,
+          );
+          component.shape(
+            "ring",
+            gold,
+            [0, 0, 0],
+            [0.25, 0.25, 0.25],
+            [Math.PI / 2, 0, 0],
+            0.65,
+          );
+        }
+        const orbital = component.mesh(mat);
+        this.orbitals.push(orbital);
+        this.torso.add(orbital);
+      }
     } else {
       b.shape(
         "orb",
@@ -661,7 +685,27 @@ export class Rig extends T.Group {
       Math.sin(t * 2.7) * 0.014 +
       running * Math.abs(Math.sin(this.phase)) * 0.057;
     this.torso.rotation.x = -running * 0.132;
-    if (this.oc.plan === "construct") this.torso.rotation.y = t;
+    if (this.orbitals.length) {
+      this.torso.rotation.y = t * 0.42;
+      this.orbitals.forEach((part, i) => {
+        if (i < 2) {
+          part.rotation.set(
+            Math.sin(t + i) * 0.8,
+            t * (i ? 1.4 : -1.1),
+            0.5 + i,
+          );
+        } else {
+          const a = ((i - 2) * Math.PI) / 3 + t * (0.85 + running);
+          const r = 0.9 + strike * 0.42 + Math.sin(2 * t + i) * 0.055;
+          part.position.set(
+            Math.cos(a) * r,
+            Math.sin(a * 2 + t) * 0.31,
+            Math.sin(a) * r,
+          );
+          part.rotation.set(0.35 * Math.sin(a), -a, Math.cos(a) * 0.26);
+        }
+      });
+    }
     for (const { bone, knee, phase, arm } of this.limbs) {
       const step = this.phase + phase;
       bone.rotation.x =
