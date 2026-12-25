@@ -1,3 +1,4 @@
+import type { Script } from "./runtime";
 import * as T from "three";
 import type { Game } from "./game";
 import { clamp, type Spell, elements, starter } from "./imagine";
@@ -193,6 +194,16 @@ export class Combat {
             : base.period,
       damage: base.damage * (heavy ? 1.2 : 1),
     };
+    this.program = (o.programs ?? o.runtime?.spells)?.[slot];
+    this.frame = 0;
+    this.summoned = false;
+    this.power = 1;
+    if (this.program) {
+      const { charge, duration, cooldown } = this.program;
+      this.mode = { ...base, charge, duration, rest: cooldown };
+      this.front.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+      this.run(this.program.onCharge);
+    }
     this.history = [];
     this.next = 0;
     const color = rgb(this.spell.color);
@@ -200,7 +211,7 @@ export class Combat {
       m.material.color.copy(color);
     this.beam.material.uniforms.hue.value.copy(color);
     this.light.color.copy(color);
-    g.sound(5);
+    if (!this.program) g.sound(5);
     g.notify(this.spell.name);
   }
   release(slot: number, angle = 0) {
@@ -281,6 +292,95 @@ export class Combat {
     this.trail.visible = true;
     this.trail.material.opacity = 0.59;
   }
+  private program?: Script;
+  private frame = 0;
+  private summoned = false;
+  private run(commands: Script["onCast"], impact = false) {
+    const g = this.game,
+      p = g.player;
+    const target = (distance: number) =>
+      point(p).addScaledVector(
+        this.front,
+        clamp(distance, -32, 48) * this.size,
+      );
+    let hit = false;
+    for (const [op, a, b, c, d, e, f] of commands) {
+      switch (op) {
+        case "tone":
+          g.sound(
+            5,
+            clamp(a, 40, 3000),
+            clamp(b, 40, 3000),
+            clamp(c, 0.03, 0.8),
+          );
+          break;
+        case "vfx": {
+          const center = target(a);
+          this.aim.copy(center);
+          g.fx(
+            Object.assign(center, { yaw: this.yaw }),
+            13,
+            this.spell.color,
+            0.46,
+            clamp(b, 0.15, 6) * this.size,
+            [
+              clamp(c, -32, 32),
+              clamp(d, 0, 20),
+              clamp(e, -8, 8),
+              clamp(f, -12, 12),
+            ],
+            this.program?.wave,
+          );
+          break;
+        }
+        case "push": {
+          const move = target(clamp(a, -12, 12));
+          p.x = move.x;
+          p.z = move.z;
+          p.vy = clamp(p.vy + b, -18, 18);
+          break;
+        }
+        case "heal":
+          p.hp = Math.min(100, p.hp + clamp(a, 0, 80));
+          break;
+        case "shield":
+          p.shield = clamp(a, 0, 10);
+          break;
+        case "echo":
+          this.ghost();
+          break;
+        case "summon":
+          if (!this.summoned) {
+            this.summoned = true;
+            g.spawn(
+              {
+                ...starter,
+                plan: "construct",
+                hover: true,
+                name: this.spell.name,
+                palette: p.oc.palette,
+              },
+              "companion",
+            );
+          }
+          break;
+        case "strike": {
+          const center = target(a);
+          if (
+            g.damage(
+              (v) =>
+                dist(v, center) < clamp(b, 0.1, 20) * this.size &&
+                Math.abs(v.y - p.y) < 10 * this.size,
+              clamp(c, 0, 120) * this.power,
+            )
+          )
+            hit = true;
+          break;
+        }
+      }
+    }
+    if (hit && !impact) this.run(this.program!.onHit, true);
+  }
   private execute() {
     const g = this.game,
       p = g.player,
@@ -289,7 +389,7 @@ export class Combat {
     this.power = 1 + Math.min(0.8, this.time - this.mode.charge);
     this.time = 0;
     this.impulse = 6;
-    g.sound(k);
+    if (!this.program) g.sound(k);
     g.cool[this.slot] = this.mode.rest * g.recharge;
     this.charge.visible = false;
     this.origin.copy(point(p));
@@ -301,6 +401,11 @@ export class Combat {
         [this.reach, 11 * clamp(Math.sqrt(p.oc.speed), 1, 2), 0, 5, 10, 3][k] *
           this.size,
       );
+    if (this.program) {
+      this.aim.copy(this.origin);
+      this.run(this.program.onCast);
+      return;
+    }
     if (k === 0 || k === 1) this.scar(this.origin);
     if (k === 2) p.shield = 5 * this.power;
     if (k === 5) {
@@ -355,91 +460,104 @@ export class Combat {
       hand = at.clone().add(new T.Vector3(0, p.body.metrics.height * 0.59, 0));
     const tick = this.time >= this.next;
     if (tick) this.next += m.period;
-    let tip = hand.clone();
-    if (k === 0) {
-      this.front
-        .set(-Math.sin(this.yaw), -Math.sin(g.pitch), -Math.cos(this.yaw))
-        .normalize();
-      this.aim.copy(hand).addScaledVector(this.front, this.reach * s);
-      this.beam.visible = true;
-      this.beam.position.lerpVectors(hand, this.aim, 0.5);
-      this.beam.quaternion.setFromUnitVectors(
-        new T.Vector3(0, 1, 0),
-        this.front,
-      );
-      this.beam.scale.set(s * this.power, this.reach * s, s * this.power);
-      this.beam.material.uniforms.phase.value = g.t;
-      p.x -= this.front.x * dt * 1.52;
-      p.z -= this.front.z * dt * 1.52;
-      tip.lerp(this.aim, u);
-      this.shake = 0.022;
-    } else if (k === 1) {
-      if (tick) this.ghost();
-      const v = this.origin.clone().lerp(this.aim, 1 - (1 - u) ** 3);
-      p.x = v.x;
-      p.z = v.z;
-      for (const m of this.ghosts) m.material.opacity *= Math.exp(-dt * 4);
-    } else if (k === 4) {
-      this.blades.forEach((b, i) => {
-        if (i >= this.volley) {
-          b.visible = false;
-          return;
-        }
-        const a = i * 2.4 + this.time * 3;
-        b.visible = true;
-        b.position
-          .set(Math.sin(a) * 2, 0.8 + Math.cos(a * 0.6), Math.cos(a) * 2)
-          .multiplyScalar(s)
-          .add(hand);
-        const progress = clamp((u - (i * 0.55) / this.volley - 0.08) * 3, 0, 1);
-        b.position.lerp(this.aim, progress);
-        b.position.y += s * (1 + Math.sin(progress * Math.PI) * 2) * progress;
-        b.scale.set(0.7, 1, 4).multiplyScalar(s);
-        b.lookAt(this.aim);
-        b.visible = progress < 1;
-        if (i === 0) tip.copy(b.position);
-      });
+    if (this.program) {
+      const ticks = this.program.onTick;
+      while (this.frame < ticks.length && this.frame <= u * ticks.length)
+        this.run(ticks[this.frame++]);
+      this.ribbon(this.aim);
+      this.light.position.copy(this.aim);
+      this.light.intensity = 3;
     } else {
-      for (let i = 0; i < 4; i++)
-        this.ring(
-          i,
-          this.aim,
-          (k === 3 ? 7 : k === 2 ? 2 : 1.35) *
-            s *
-            (1 - i * 0.08) *
-            Math.min(1, u * 5),
-          0.1 + i * s * (0.34 + 0.22 * Math.sin(g.t * 4)),
-          0.78,
+      let tip = hand.clone();
+      if (k === 0) {
+        this.front
+          .set(-Math.sin(this.yaw), -Math.sin(g.pitch), -Math.cos(this.yaw))
+          .normalize();
+        this.aim.copy(hand).addScaledVector(this.front, this.reach * s);
+        this.beam.visible = true;
+        this.beam.position.lerpVectors(hand, this.aim, 0.5);
+        this.beam.quaternion.setFromUnitVectors(
+          new T.Vector3(0, 1, 0),
+          this.front,
         );
-      tip.add(
-        new T.Vector3(Math.sin(g.t * 7) * s, u * 2, Math.cos(g.t * 7) * s),
-      );
-    }
-    this.ribbon(tip);
-    this.light.position.copy(k === 3 || k === 4 ? this.aim : hand);
-    this.light.intensity = 3 + Math.sin(this.time * 19);
-    if (tick && k !== 5) {
-      const reach = (a: { x: number; y: number; z: number }) => {
-        const d = point(a).sub(hand),
-          f = d.dot(this.front);
-        if (k === 0)
-          return (
-            f > 0 &&
-            f < this.reach * s &&
-            d.addScaledVector(this.front, -f).length() < 2.6 * s
+        this.beam.scale.set(s * this.power, this.reach * s, s * this.power);
+        this.beam.material.uniforms.phase.value = g.t;
+        p.x -= this.front.x * dt * 1.52;
+        p.z -= this.front.z * dt * 1.52;
+        tip.lerp(this.aim, u);
+        this.shake = 0.022;
+      } else if (k === 1) {
+        if (tick) this.ghost();
+        const v = this.origin.clone().lerp(this.aim, 1 - (1 - u) ** 3);
+        p.x = v.x;
+        p.z = v.z;
+        for (const m of this.ghosts) m.material.opacity *= Math.exp(-dt * 4);
+      } else if (k === 4) {
+        this.blades.forEach((b, i) => {
+          if (i >= this.volley) {
+            b.visible = false;
+            return;
+          }
+          const a = i * 2.4 + this.time * 3;
+          b.visible = true;
+          b.position
+            .set(Math.sin(a) * 2, 0.8 + Math.cos(a * 0.6), Math.cos(a) * 2)
+            .multiplyScalar(s)
+            .add(hand);
+          const progress = clamp(
+            (u - (i * 0.55) / this.volley - 0.08) * 3,
+            0,
+            1,
           );
-        return (
-          dist(a, k === 1 ? p : this.aim) < [0, 3, 2.4, 7, 4][k] * s &&
-          Math.abs(a.y - p.y) < 6 * s
+          b.position.lerp(this.aim, progress);
+          b.position.y += s * (1 + Math.sin(progress * Math.PI) * 2) * progress;
+          b.scale.set(0.7, 1, 4).multiplyScalar(s);
+          b.lookAt(this.aim);
+          b.visible = progress < 1;
+          if (i === 0) tip.copy(b.position);
+        });
+      } else {
+        for (let i = 0; i < 4; i++)
+          this.ring(
+            i,
+            this.aim,
+            (k === 3 ? 7 : k === 2 ? 2 : 1.35) *
+              s *
+              (1 - i * 0.08) *
+              Math.min(1, u * 5),
+            0.1 + i * s * (0.34 + 0.22 * Math.sin(g.t * 4)),
+            0.78,
+          );
+        tip.add(
+          new T.Vector3(Math.sin(g.t * 7) * s, u * 2, Math.cos(g.t * 7) * s),
         );
-      };
-      if (k !== 4 || u > 0.36) g.damage(reach, m.damage * this.power);
+      }
+      this.ribbon(tip);
+      this.light.position.copy(k === 3 || k === 4 ? this.aim : hand);
+      this.light.intensity = 3 + Math.sin(this.time * 19);
+      if (tick && k !== 5) {
+        const reach = (a: { x: number; y: number; z: number }) => {
+          const d = point(a).sub(hand),
+            f = d.dot(this.front);
+          if (k === 0)
+            return (
+              f > 0 &&
+              f < this.reach * s &&
+              d.addScaledVector(this.front, -f).length() < 2.6 * s
+            );
+          return (
+            dist(a, k === 1 ? p : this.aim) < [0, 3, 2.4, 7, 4][k] * s &&
+            Math.abs(a.y - p.y) < 6 * s
+          );
+        };
+        if (k !== 4 || u > 0.36) g.damage(reach, m.damage * this.power);
+      }
     }
     if (u >= 1) {
       this.stage = "impact";
       this.time = 0;
       this.hide();
-      if (k === 1 || k === 2) this.aim.copy(point(p));
+      if (!this.program && (k === 1 || k === 2)) this.aim.copy(point(p));
       this.aim.y = g.land.surface(this.aim.x, this.aim.y, this.aim.z);
       this.scar(this.aim);
       g.fx(this.aim, 1, this.spell.color, 0.65, s * 0.62);
@@ -451,6 +569,7 @@ export class Combat {
   distortion(a: { x: number; z: number }) {
     return (
       this.stage === "active" &&
+      !this.program &&
       this.spell.kind === 3 &&
       dist(a, this.aim) < 7 * this.size
     );

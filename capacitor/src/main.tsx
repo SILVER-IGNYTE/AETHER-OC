@@ -1,4 +1,13 @@
 import {
+  history,
+  identity,
+  remember,
+  getEntry,
+  forget,
+  wallpaper,
+  type Entry,
+} from "./cache";
+import {
   useEffect,
   useRef,
   useState,
@@ -146,6 +155,7 @@ function Round({
   );
 }
 function SpellIcon({ s }: { s: Spell }) {
+  if (s.icon) return <span className="sigil">{s.icon}</span>;
   const Icon = [
     Zap,
     Swords,
@@ -236,6 +246,8 @@ const examples = [
 function App() {
   const canvas = useRef<HTMLCanvasElement>(null),
     game = useRef<Game | null>(null);
+  const [art, setArt] = useState(""),
+    [archive, setArchive] = useState<Entry[]>([]);
   const [modal, open] = useState<Modal>(""),
     [play, setPlay] = useState(false),
     [photo, setPhoto] = useState(false),
@@ -282,6 +294,12 @@ function App() {
     magnify(g.zoom);
   };
   useEffect(() => {
+    wallpaper()
+      .then((v) => setArt(v || ""))
+      .catch(() => {});
+    history()
+      .then(setArchive)
+      .catch(() => {});
     roster()
       .then(list)
       .catch(() => notify("Local roster storage unavailable"));
@@ -334,6 +352,23 @@ function App() {
     select(starter);
   };
   const live = settings.provider !== "Local";
+  async function activate(item: Entry) {
+    const { actor, patch, ride, studio } = item;
+    if (studio && actor) {
+      list(await roster(actor));
+      describe("");
+      upload(empty);
+      await enter(actor);
+      notify(actor.name + " joined your roster");
+    } else if (patch && game.current) {
+      const g = game.current;
+      g.rewrite(patch, ride ? undefined : actor);
+      if (ride && actor) g.board(actor);
+      write("");
+      setRefs(empty);
+      close();
+    }
+  }
   async function submit(studio: boolean) {
     const text = (studio ? desc : prompt).trim(),
       images = studio ? imgs : refs;
@@ -343,36 +378,73 @@ function App() {
     error("");
     const controller = new AbortController();
     request.current = controller;
-    const timeout = window.setTimeout(() => controller.abort("timeout"), 60000);
+    const timeout = window.setTimeout(
+      () => controller.abort("timeout"),
+      120000,
+    );
     try {
-      const response = live
-        ? await compile(settings, text, images, studio, controller.signal)
-        : undefined;
+      const key = await identity(settings, studio, text, images);
+      const cached = await getEntry(key).catch(() => undefined);
       if (controller.signal.aborted) return;
-      if (studio) {
-        const actor = await summon(text, images, response);
-        const items = await roster(actor);
-        list(items);
-        if (controller.signal.aborted) return;
-        describe("");
-        upload(empty);
-        await enter(actor);
-        notify(actor.name + " joined your roster");
-      } else {
-        const data = { ...parse(text), ...response };
-        if (!Object.keys(data).length && !images.some(Boolean))
-          return error(
-            "No matching rule. Try a weather, biome, movement, color or spawn command.",
+      if (cached) {
+        await activate(cached);
+        return;
+      }
+      const result = live
+        ? await compile(settings, text, images, studio, controller.signal, true)
+        : studio
+          ? {}
+          : parse(text);
+      if (controller.signal.aborted) return;
+      const item: Entry = {
+        key,
+        created: Date.now(),
+        studio,
+        label: text.slice(0, 76) || "Image reference",
+      };
+      if (studio) item.actor = await summon(text, images, result);
+      else {
+        const ride =
+          !!result.rig?.runtime?.rideable ||
+          (!live &&
+            /mech|robot/i.test(text) &&
+            /ride|pilot|control/i.test(text));
+        if (result.rig || ride || (!live && images.some(Boolean)))
+          item.actor = await summon(
+            text,
+            images,
+            result.rig ||
+              (ride
+                ? {
+                    plan: "mech",
+                    scale: /giant|huge/i.test(text) ? 4 : 1.6,
+                    fly: true,
+                  }
+                : {}),
           );
-        const ref =
-          images.some(Boolean) && (!live || data.rig)
-            ? await summon(text, images, data.rig)
-            : undefined;
-        if (controller.signal.aborted) return;
-        game.current!.rewrite(data, ref);
-        write("");
-        setRefs(empty);
-        close();
+        if (!live && !item.actor && !Object.keys(result).length) {
+          const seed = [...text].reduce(
+            (n, c) => (Math.imul(31, n) + c.charCodeAt(0)) | 0,
+            1,
+          );
+          result.sky = "#" + (seed & 0xffffff).toString(16).padStart(6, "0");
+          result.aura = result.sky;
+          item.label = "Local tint · " + item.label;
+        }
+        item.ride = ride;
+        if (ride) delete result.spawn;
+        delete result.rig;
+        item.patch = result;
+      }
+      if (controller.signal.aborted) return;
+      await activate(item);
+      if (item.label.startsWith("Local tint ·"))
+        notify("Local sky tint · Use a cloud provider for custom scripts");
+      try {
+        await remember(item);
+        setArchive(await history());
+      } catch {
+        notify("Played without caching · Storage unavailable");
       }
     } catch (e) {
       if (!controller.signal.aborted || controller.signal.reason === "timeout")
@@ -425,6 +497,7 @@ function App() {
     if (game.current) fn(game.current);
   };
   const spellDrag = useRef({ x: 0, y: 0, id: -1 });
+  const activeScripts = oc.programs ?? oc.runtime?.spells;
   const mode = info?.layout || "classic";
   const fly =
     mode === "dogfight" ||
@@ -499,7 +572,10 @@ function App() {
         }}
       />
       {!play ? (
-        <section className="title-screen">
+        <section
+          className="title-screen"
+          style={art ? { backgroundImage: "url(" + art + ")" } : undefined}
+        >
           <div className="petals">
             {Array.from({ length: 24 }, (_, i) => (
               <i
@@ -577,7 +653,11 @@ function App() {
           </Round>
         </div>
       ) : (
-        <section className={"hud " + mode + "-hud"} data-layout={mode}>
+        <section
+          className={"hud " + mode + "-hud"}
+          data-layout={mode}
+          data-view={oc.hud?.camera}
+        >
           {(mode === "dogfight" ||
             mode === "mech" ||
             mode === "mount" ||
@@ -710,7 +790,7 @@ function App() {
               }}
             />
           </div>
-          <div className="spells">
+          <div className="spells" data-shape={oc.hud?.arrangement}>
             {oc.spells.map((s, i) => (
               <button
                 key={i}
@@ -749,7 +829,7 @@ function App() {
               </button>
             ))}
             <button className="spell-label" onClick={() => show("spells")}>
-              {oc.element} <span>✦</span> Spells
+              {activeScripts ? oc.name : oc.element} <span>✦</span> Spells
             </button>
           </div>
           {info?.bike && (
@@ -913,6 +993,36 @@ function App() {
                         : "Describe weather, terrain, physics, abilities or characters…"
                     }
                   />
+                  {archive.some((a) => a.studio === form) && (
+                    <details className="replays">
+                      <summary>Offline library</summary>
+                      {archive
+                        .filter((a) => a.studio === form)
+                        .map((a) => (
+                          <div key={a.key}>
+                            <button
+                              disabled={busy}
+                              onClick={() =>
+                                activate(a).catch(() =>
+                                  error("Could not replay bundle"),
+                                )
+                              }
+                            >
+                              {a.label}
+                            </button>
+                            <button
+                              aria-label="Forget cached request"
+                              onClick={async () => {
+                                await forget(a.key);
+                                setArchive(await history());
+                              }}
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          </div>
+                        ))}
+                    </details>
+                  )}
                   <div className="counter">
                     {(form ? desc : prompt).length.toLocaleString()} / 12,000
                   </div>
@@ -938,7 +1048,7 @@ function App() {
                     {live
                       ? "Submitting sends this description and attached images to " +
                         settings.provider +
-                        ". Provider charges may apply."
+                        ". Generated results are saved locally. One repair retry is automatic. Provider charges may apply."
                       : form
                         ? "Local mode builds a stylized rig from text and image colors and outlines. For best results, use an isolated subject on a plain background."
                         : "Runs offline. Attach references to change your form or shape a summoned character."}
@@ -1008,7 +1118,7 @@ function App() {
                         <input
                           placeholder={
                             draft.provider === "Gemini"
-                              ? "gemini-2.5-flash"
+                              ? "gemini-3.8-flash"
                               : "gpt-4o-mini"
                           }
                           value={draft.model}
@@ -1027,6 +1137,37 @@ function App() {
                       </label>
                     </>
                   )}
+                  <div className="wallpaper">
+                    <label>
+                      Title artwork
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (file)
+                            try {
+                              const value = await readImage(file, 2048);
+                              await wallpaper(value);
+                              setArt(value);
+                            } catch {
+                              error("Unable to store image");
+                            }
+                        }}
+                      />
+                    </label>
+                    {art && (
+                      <button
+                        className="link"
+                        onClick={async () => {
+                          await wallpaper("");
+                          setArt("");
+                        }}
+                      >
+                        Restore artwork
+                      </button>
+                    )}
+                  </div>
                   <label className="switch">
                     <input
                       type="checkbox"
@@ -1134,18 +1275,23 @@ function App() {
                       {i + 1}. {s.name}
                     </button>
                     <small>
-                      {
-                        [
-                          "Channel a continuous beam with recoil",
-                          "Warp through enemies with a trail of afterimages",
-                          "Shield yourself for five seconds",
-                          "Suspend and slow enemies in a damaging field",
-                          "Launch orbiting shards in sequence",
-                          /heal|bloom|mend|cure/i.test(s.name)
-                            ? "Restore health"
-                            : "Call an autonomous ally",
-                        ][s.kind]
-                      }
+                      {activeScripts
+                        ? activeScripts[i].charge +
+                          "s charge · " +
+                          activeScripts[i].duration +
+                          "s active · " +
+                          activeScripts[i].cooldown +
+                          "s cooldown"
+                        : [
+                            "Channel a continuous beam with recoil",
+                            "Warp through enemies with a trail of afterimages",
+                            "Shield yourself for five seconds",
+                            "Suspend and slow enemies in a damaging field",
+                            "Launch orbiting shards in sequence",
+                            /heal|bloom|mend|cure/i.test(s.name)
+                              ? "Restore health"
+                              : "Call an autonomous ally",
+                          ][s.kind]}
                     </small>
                   </article>
                 ))}

@@ -32,6 +32,16 @@ AI OC Summon accepts front, side, back and detail images. For best offline resul
 
 The offline generator uses contours, color samples and creator notes to assemble articulated parts. The optional online mode sends prompts and selected images to the configured provider for a structured character description. Both paths use procedural geometry and supported spell behaviors. They cannot reproduce every detail of an arbitrary drawing. Use only images you have permission to share with your selected provider.
 
+## Cloud runtime and offline library
+
+Open **Settings** and select **Gemini** or **OpenAI** to enable script generation in both Imagine and AI OC Summon. Gemini tries `gemini-3.8-flash` and then `gemini-3.5-flash-lite` on model, quota or temporary server errors. Availability depends on the provider and account. Set a different model explicitly if needed. Use an HTTPS chat-completions endpoint with image and JSON support for OpenAI. The API key lives in memory for this session. Each generation, fallback or repair request can incur provider charges.
+
+Try “Make me a giant mech that I can ride and control.” Use **Dismount** to leave a rideable actor and **Pilot** to take control again. For a world script, try “Pulse gravity from zero to double and back every 15 seconds.” The Local setting retains procedural generation and applies a sky tint to otherwise unrecognized text. Cloud generation requires a configured key.
+
+The runtime compiles generated JavaScript statements through Acorn into bounded commands. A builder creates a hierarchy of Three.js bones with geometry batched by joint. Paint operations edit the relief atlas before normal map generation. Six hook programs can emit particles, sounds, impulses, shields, summons and hit effects. The particle shader accepts bounded scalar expressions. No generated code receives network, DOM, storage, API keys or unrestricted Three.js access. Invalid output triggers one regeneration attempt. A failed cast clears its effects and releases the controls. The script contract and operation limits live in `capacitor/src/runtime.ts`.
+
+Identical requests use an IndexedDB entry keyed by provider, model, endpoint, operation, trimmed prompt and four ordered image slots. Open **Offline library** inside the corresponding modal to reuse a saved result after restarting, even in Local mode. The cache can retain prompt text, actor data and a reference thumbnail. Delete entries using their trash icons. OC roster entries are separate. Storage is specific to the app or browser origin and can be lost when app data is cleared. **Settings → Title artwork** saves a custom image on this device.
+
 ## Verification
 
 From `capacitor/`, after `npm ci`, run the following with Node.js 24 and Chromium installed. Set `CHROME_PATH` if Chromium is outside `/usr/bin/chromium`.
@@ -40,6 +50,7 @@ From `capacitor/`, after `npm ci`, run the following with Node.js 24 and Chromiu
 npm run engine
 npm run build
 npm run standalone
+node tests/runtime.mjs
 node tests/city.mjs
 npm run offline
 ```

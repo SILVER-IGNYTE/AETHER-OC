@@ -1,7 +1,7 @@
 import * as T from "three";
 
 // The RGB layers share a texel grid. The normal map is differentiated from the painted relief.
-export function atlas(size: number, anisotropy: number) {
+export function atlas(size: number, anisotropy: number, pattern: any[][] = []) {
   const sheet = () => {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = size;
@@ -85,6 +85,12 @@ export function atlas(size: number, anisotropy: number) {
     light.lineTo(x + 26, 1024);
     light.stroke();
   }
+  for (const [key, x, y, w, h, g] of pattern)
+    if (key === "paint") {
+      const gray = Math.min(255, Math.max(0, g));
+      paint.fillStyle = "rgb(" + gray + "," + gray + "," + gray + ")";
+      paint.fillRect(x, y, w, h);
+    }
   const pixels = paint.getImageData(0, 0, size, size).data;
   const image = normal.createImageData(size, size);
   for (let i = 0; i < pixels.length; i += 4) {

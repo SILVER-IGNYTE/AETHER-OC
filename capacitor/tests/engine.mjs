@@ -127,3 +127,58 @@ const keymap = await summon(
 );
 assert.deepEqual(keymap.bindings, { left: "blink", up: "spell4" });
 assert.equal(keymap.blink, true);
+
+import { buildRuntime, cycle, wave } from "../src/runtime.ts";
+assert.throws(() =>
+  buildRuntime({ builder: "window.fetch('https://example.invalid')" }),
+);
+assert.throws(() => buildRuntime({ builder: "while(true) {}" }));
+assert.throws(() => buildRuntime({ builder: "repeat(100,i=>{echo()})" }));
+assert.throws(() => wave("sin(a); discard;"));
+assert.throws(() => cycle("wind(1/0)", 2));
+assert.equal(cycle("gravity(2*t);clock(t*24)", 4).frames[120].hour, 12);
+assert.match(wave("cos(3*a + t)"), /cos/);
+let callCount = 0;
+try {
+  globalThis.fetch = async (url, init) => {
+    callCount++;
+    const payload = JSON.parse(init.body);
+    assert.equal(payload.messages[0].content.length, 5);
+    return Response.json({
+      choices: [
+        {
+          message: {
+            content:
+              callCount === 1
+                ? '{"bad":'
+                : JSON.stringify({
+                    worldScript: "gravity(2*t);wind(0.5+t);clock(t*24)",
+                    hud: {
+                      camera: "orbit",
+                      layout: "flight",
+                      bindings: { left: "spell2" },
+                    },
+                  }),
+          },
+        },
+      ],
+    });
+  };
+  const patch = await compile(
+    { ...initial, provider: "OpenAI", key: "dummy" },
+    "Tilt the heavens",
+    Array(4).fill("data:image/png;base64,QUJD"),
+    false,
+    new AbortController().signal,
+    true,
+  );
+  assert.equal(callCount, 2);
+  assert.equal(patch.cycle.frames[120].gravity, 1);
+  assert.equal(patch.hud.camera, "orbit");
+  assert.equal(patch.bindings.left, "spell2");
+} finally {
+  globalThis.fetch = original;
+}
+console.log(
+  "Isolated builder, shader, world cycle and OpenAI repair tests passed.",
+);

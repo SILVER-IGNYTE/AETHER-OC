@@ -1,3 +1,13 @@
+import {
+  contract,
+  buildRuntime,
+  hud,
+  programs,
+  cycle,
+  type Script,
+  type Runtime,
+  type HUD,
+} from "./runtime.ts";
 export const clamp = (x: number, a: number, b: number) =>
   Math.min(b, Math.max(a, x));
 export const weathers = [
@@ -98,8 +108,16 @@ export const layouts = [
   "zero",
 ] as const;
 export type Layout = (typeof layouts)[number];
-export type Spell = { name: string; kind: number; color: string };
+export type Spell = {
+  icon?: string;
+  name: string;
+  kind: number;
+  color: string;
+};
 export type OC = Moves & {
+  runtime?: Runtime;
+  hud?: HUD;
+  programs?: Script[];
   bindings?: Record<string, string>;
   id: string;
   name: string;
@@ -157,6 +175,8 @@ export type World = typeof defaults;
 export type Rewrite = Partial<
   World &
     Moves & {
+      cycle: ReturnType<typeof cycle>;
+      programs: Script[];
       layout: Layout;
       bindings: Record<string, string>;
       spawn: string;
@@ -630,7 +650,9 @@ export async function compile(
   images: string[],
   oc: boolean,
   signal: AbortSignal,
-) {
+  strict = false,
+  repair = "",
+): Promise<any> {
   const gem = s.provider === "Gemini";
   const rig =
     "OC object: name, optional bindings mapping swipe directions up/down/left/right to jump, dash, blink, fly, spell1 through spell6, plan (humanoid|beast|dragon|serpent|construct|mech), scale (1 = 2m), wings, tails, legs, arms (counts), horns, ears, blade (bool), hair (length 0..2), width, depth (multipliers), palette [body,accent,hair,metal] in #rrggbb, parts array (up to 32 extra details, each {shape:orb|box|spike|gem,pos:[x,y,z],size:[x,y,z],color:#rrggbb}, y up, center at hips 1m high, forward -z, sizes full dimensions).";
@@ -655,12 +677,14 @@ export async function compile(
       .map((v, i) => (v ? ["front", "side", "back", "detail"][i] : ""))
       .filter(Boolean)
       .join(",") +
+    contract +
+    repair +
     ". Request: " +
     text;
   const data = images.filter(Boolean);
   const url = gem
     ? "https://generativelanguage.googleapis.com/v1beta/models/" +
-      encodeURIComponent(s.model || "gemini-2.5-flash") +
+      encodeURIComponent(s.model || "gemini-3.8-flash") +
       ":generateContent"
     : s.url;
   if (new URL(url).protocol !== "https:")
@@ -692,36 +716,99 @@ export async function compile(
         ],
         response_format: { type: "json_object" },
       };
-  const result = await fetch(url, {
-    method: "POST",
-    signal,
-    redirect: "error",
-    headers: {
-      "Content-Type": "application/json",
-      ...(gem
-        ? { "x-goog-api-key": s.key }
-        : { Authorization: "Bearer " + s.key }),
-    },
-    body: JSON.stringify(body),
-  });
+  const send = (address: string) =>
+    fetch(address, {
+      method: "POST",
+      signal,
+      redirect: "error",
+      headers: {
+        "Content-Type": "application/json",
+        ...(gem
+          ? { "x-goog-api-key": s.key }
+          : { Authorization: "Bearer " + s.key }),
+      },
+      body: JSON.stringify(body),
+    });
+  let result = await send(url);
+  if (
+    gem &&
+    (!s.model || s.model === "gemini-3.8-flash") &&
+    [404, 429, 500, 502, 503, 504].includes(result.status)
+  )
+    result = await send(
+      url.replace("gemini-3.8-flash", "gemini-3.5-flash-lite"),
+    );
   if (!result.ok)
     throw Error(
       "Provider returned " + result.status + ". Check key, quota and model.",
     );
   const j = await result.json();
-  const answer = sanitize(
-    JSON.parse(
-      gem
-        ? j.candidates[0].content.parts[0].text
-        : j.choices[0].message.content,
-    ),
-    oc,
-  );
-  if (!Object.keys(answer).length) throw Error("No supported fields received.");
-  return answer;
+  try {
+    const source = gem
+      ? j.candidates[0].content.parts
+          .filter((p: any) => !p.thought)
+          .map((p: any) => p.text)
+          .join("")
+      : j.choices[0].message.content;
+    if (typeof source !== "string" || source.length > 96000)
+      throw Error("Incomplete bundle");
+    const raw = JSON.parse(source.trim().replace(/^```(?:json)?|```$/gi, ""));
+    if (!oc && raw.runtime && !raw.rig) raw.rig = { runtime: raw.runtime };
+    const answer = sanitize(raw, oc),
+      model = oc ? raw : raw.rig;
+    if (strict && !oc && raw.spawn && !model)
+      throw Error("Include rig.runtime for spawned entities");
+    if (!oc && raw.worldScript) {
+      const c = cycle(raw.worldScript, raw.cycleSeconds);
+      answer.cycle = {
+        duration: c.duration,
+        frames: c.frames.map((frame) => sanitize(frame)),
+      };
+    }
+    if (!oc && raw.programs) answer.programs = programs(raw.programs);
+    if (strict && raw.spells && !raw.programs && !model)
+      throw Error("Use programs with all 6 hooks for spell changes");
+    if (model?.runtime || (strict && model)) {
+      const runtime = buildRuntime(model.runtime);
+      const target = oc ? answer : answer.rig;
+      target.runtime = runtime;
+      target.hud = runtime.hud;
+      target.bindings = { ...target.bindings, ...runtime.hud.bindings };
+      target.spells = runtime.spells.map(({ name, color, icon }, kind) => ({
+        name,
+        color,
+        icon,
+        kind,
+      }));
+      if (runtime.rideable && !oc) delete answer.spawn;
+    }
+    if (raw.hud) {
+      answer.hud = hud(raw.hud);
+      answer.bindings = { ...answer.bindings, ...answer.hud.bindings };
+      if (answer.hud.layout) answer.layout = answer.hud.layout;
+    }
+    if (!Object.keys(answer).length)
+      throw Error("Empty scene. Build the requested object in rig.runtime.");
+    return answer;
+  } catch (e) {
+    if (!repair && !signal.aborted)
+      return compile(
+        s,
+        text,
+        images,
+        oc,
+        signal,
+        strict,
+        " Regenerate complete JSON to fix this error: " +
+          String(e).slice(0, 140),
+      );
+    throw Error(
+      "Generation failed after one repair. " + String(e).slice(0, 160),
+    );
+  }
 }
 
-export async function readImage(file: File) {
+export async function readImage(file: File, max = 768) {
   const img = new Image();
   const url = URL.createObjectURL(file);
   try {
@@ -731,7 +818,7 @@ export async function readImage(file: File) {
     URL.revokeObjectURL(url);
   }
   const c = document.createElement("canvas");
-  const factor = Math.min(1, 768 / Math.max(img.width, img.height));
+  const factor = Math.min(1, max / Math.max(img.width, img.height));
   c.width = Math.max(1, img.width * factor);
   c.height = Math.max(1, img.height * factor);
   c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
@@ -1001,6 +1088,14 @@ export async function summon(
     ...moves,
     ...tr,
     ...sanitize({ ...tr, ...movement(t), ...extra }, true),
+    ...(extra.runtime
+      ? {
+          runtime: extra.runtime,
+          spells: extra.spells,
+          hud: extra.hud,
+          bindings: { ...controls, ...extra.bindings },
+        }
+      : {}),
   };
 }
 export const starter: OC = {

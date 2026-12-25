@@ -76,6 +76,7 @@ varying float glossy;
  float rim=pow(1.-clamp(abs(dot(n,v)),0.,1.),3.);
  float spec=smoothstep(.92,.947,dot(n,normalize(sunDir+v)));
  vec3 c=base*mix(vec3(.64,.67,.91),vec3(1.),day)*mix(vec3(1.),skyTint,.28);
+ if(tileUV.z>.5)c=max(c,vec3(.023,.033,.062))+rim*vec3(.11,.21,.36);
  c+=max(0.,glossy)*(.44*spec*sunColor+rim*vec3(.19,.25,.38));
  c+=glint+lightRGB/(1.+dot(world-lightPos,world-lightPos)*.52);
  if(glossy>1.4)c=col*1.7;
@@ -275,6 +276,7 @@ export function particles(n: number, weather = false) {
   geo.setAttribute("position", new T.BufferAttribute(a, 3));
   const material = new T.ShaderMaterial({
     uniforms: {
+      curve: { value: new T.Vector4() },
       age: { value: 0 },
       kind: { value: 0 },
       tone: { value: new T.Color() },
@@ -283,7 +285,7 @@ export function particles(n: number, weather = false) {
     transparent: true,
     depthWrite: false,
     blending: T.AdditiveBlending,
-    vertexShader: `uniform float age,kind,size;
+    vertexShader: `uniform float age,kind,size;uniform vec4 curve;
  varying float energy;
  void main(){
  float a=position.x*6.283185,h=position.y,r=position.z,t=age;
@@ -298,6 +300,8 @@ export function particles(n: number, weather = false) {
  else if(kind<5.5){p=axis*r*1.6;p.y=3.*fract(h+t);}
  else if(kind<6.5){float b=(r-.5)*2.8+t*3.-1.5;p=vec3(sin(b)*(2.+h*.5),1.+sin(b)*.65,-cos(b)*(2.+h*.5));}
  else if(kind<7.5){p=axis*(.56+r*.16);p.y=1.8*fract(h+t*.46);energy=.7*(1.-p.y*.5);}
+ else if(kind>12.5){float angle=a+t*curve.x;float radius=(.24+r*.7)*(1.+.42*cos(a*curve.y))*sin(t*3.14159);
+ p=vec3(cos(angle)*radius,h*.45+curve.z*t,sin(angle)*radius-curve.w*t);energy*=1.6;}
  else if(kind>11.5){p=vec3((r-.5)*.57,h*1.5,t*2.);energy*=.5;}
  else if(kind>10.5){float b=floor(a*1.9)*.524;p=vec3(cos(b),0.,sin(b))*(.5+4.*t);p.y=(1.-t)*(h*2.+2.);}
  else if(kind>9.5){p=axis*.15+vec3(0.,1.,-17.*r);energy*=1.6;}

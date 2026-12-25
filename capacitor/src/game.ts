@@ -1,3 +1,4 @@
+import { wave } from "./runtime";
 import { Combat } from "./combat";
 import type { Layout } from "./imagine";
 import * as T from "three";
@@ -87,6 +88,7 @@ class Actor {
     this.shadow.material.opacity = 0.31 / (1 + Math.max(0, this.y - floor));
   }
   dispose() {
+    this.body.release();
     remove(this.body);
     remove(this.shadow);
     this.shadow.material.dispose();
@@ -123,6 +125,8 @@ export type Status = {
 };
 export class Game {
   pipe: Pipeline;
+  cycle?: Rewrite["cycle"];
+  cycleTime = 0;
   world: World = { ...defaults };
   land: Landscape;
   base = starter;
@@ -144,6 +148,7 @@ export class Game {
   lift = 0;
   fps = 60;
   combat: Combat;
+  pilot?: OC;
   manual?: Layout;
   aiming = false;
   roll = 0;
@@ -156,6 +161,7 @@ export class Game {
     if (!this.world.gravity) return "zero";
     if (this.land.mounted) return "mount";
     if (this.manual && this.manual !== "mount") return this.manual;
+    if (o.hud?.layout) return o.hud.layout;
     if (o.plan === "mech") return "mech";
     if (o.plan === "dragon" || o.plan === "serpent") return "dogfight";
     if (o.speed >= 2 || o.fly || o.hover || o.blink) return "flight";
@@ -184,7 +190,7 @@ export class Game {
   power = 1;
   recharge = 1;
   audio?: AudioContext;
-  sound(kind: number) {
+  sound(kind: number, pitch?: number, end?: number, seconds = 0.28) {
     if (!window.AudioContext) return;
     const ctx = (this.audio ??= new AudioContext());
     if (ctx.state === "suspended") void ctx.resume();
@@ -194,23 +200,49 @@ export class Game {
       filter = ctx.createBiquadFilter();
     osc.type = kind === 5 ? "sine" : "sawtooth";
     osc.frequency.setValueAtTime(
-      [1500, 340, 610, 140, 740, 180, 910, 490][kind],
+      pitch ?? [1500, 340, 610, 140, 740, 180, 910, 490][kind],
       t,
     );
     osc.frequency.exponentialRampToValueAtTime(
-      kind === 5 ? 1200 : 48,
-      t + 0.28,
+      end ?? (kind === 5 ? 1200 : 48),
+      t + seconds,
     );
     filter.frequency.setValueAtTime(2300, t);
     filter.frequency.exponentialRampToValueAtTime(210, t + 0.33);
     gain.gain.setValueAtTime(0.001, t);
     gain.gain.linearRampToValueAtTime(0.075, t + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + seconds + 0.06);
     osc.connect(filter).connect(gain).connect(ctx.destination);
     osc.start();
-    osc.stop(t + 0.35);
+    osc.stop(t + seconds + 0.07);
   }
   ride() {
+    if (this.pilot) {
+      const suit = this.player.oc,
+        pilot = this.pilot;
+      this.pilot = undefined;
+      this.manual = undefined;
+      this.aiming = false;
+      this.equip(pilot, false);
+      this.spawn(suit, "companion");
+      const parked = this.actors.at(-1)!;
+      parked.x = this.player.x + Math.cos(this.yaw) * 6;
+      parked.z = this.player.z - Math.sin(this.yaw) * 6;
+      return;
+    }
+    const suit = this.actors.find(
+      (a) =>
+        a.role === "companion" &&
+        a.oc.runtime?.rideable &&
+        distance(a, this.player) < 9,
+    );
+    if (suit) {
+      this.actors.splice(this.actors.indexOf(suit), 1);
+      suit.dispose();
+      this.board(suit.oc);
+      return;
+    }
+
     const l = this.land,
       p = this.player;
     if (l.mounted) {
@@ -300,8 +332,16 @@ export class Game {
     if (/^Digit[1-6]$/.test(e.code)) this.cast(+e.code.slice(-1) - 1);
   };
   release = (e: KeyboardEvent) => this.keys.delete(e.code);
+  board(oc: OC) {
+    this.pilot ??= this.player.oc;
+    this.land.mounted = undefined;
+    this.manual = oc.hud?.layout || "mech";
+    this.equip(oc, false);
+    this.notify("Piloting " + oc.name);
+  }
   equip(oc: OC, permanent = true) {
     if (permanent) {
+      this.pilot = undefined;
       this.base = oc;
       this.manual = undefined;
       this.land.mounted = undefined;
@@ -309,8 +349,9 @@ export class Game {
     }
     this.combat.clear();
     const p = this.player;
+    const replacement = new Actor(oc, "player", this.pipe);
     p.dispose();
-    this.player = Object.assign(new Actor(oc, "player", this.pipe), {
+    this.player = Object.assign(replacement, {
       x: p.x,
       z: p.z,
       y: p.y,
@@ -338,6 +379,16 @@ export class Game {
   }
   rewrite(data: Rewrite, reference?: OC) {
     const d: Rewrite = sanitize(data);
+    if (
+      data.cycle ||
+      d.reset ||
+      ["wind", "timeScale", "gravity", "hour", "terrain"].some((k) =>
+        Object.hasOwn(d, k),
+      )
+    ) {
+      this.cycle = data.cycle;
+      this.cycleTime = 0;
+    }
     if (d.reset) {
       Object.assign(this.world, defaults);
       this.land.destroyed.clear();
@@ -432,6 +483,8 @@ export class Game {
         this.spawn({ ...template, ...d.rig }, d.spawn as Role);
     }
     const patch: Partial<OC> = {};
+    const hud = (data as Partial<OC>).hud;
+    if (hud) patch.hud = hud;
     for (const k of [
       "fly",
       "hover",
@@ -449,6 +502,28 @@ export class Game {
     if (d.element && !d.spells) patch.spells = spells("", d.element);
     if (d.rig && !d.spawn) Object.assign(patch, d.rig);
     if (reference && !d.spawn) Object.assign(patch, reference);
+    if (
+      patch.spells &&
+      !reference &&
+      (this.player.oc.runtime || this.player.oc.programs)
+    ) {
+      delete patch.spells;
+    }
+    if (reference && !d.spawn) {
+      patch.programs = undefined;
+      patch.runtime = reference.runtime;
+      patch.hud = reference.hud;
+      this.manual = reference.hud?.layout || d.layout;
+    }
+    if (data.programs) {
+      patch.programs = data.programs;
+      patch.spells = data.programs.map(({ name, icon, color }, kind) => ({
+        name,
+        icon,
+        color,
+        kind,
+      }));
+    }
     if (Object.keys(patch).length)
       this.equip({ ...this.player.oc, ...patch }, false);
     if (d.layout === "dogfight") {
@@ -545,6 +620,8 @@ export class Game {
     color: string,
     duration: number,
     scale = 1,
+    curve?: number[],
+    formula?: string,
   ) {
     let f = this.effects.find((e) => e.age >= e.duration);
     if (!f && this.effects.length < 16) {
@@ -560,6 +637,19 @@ export class Game {
     obj.rotation.y = a.yaw || 0;
     obj.visible = true;
     obj.scale.setScalar(scale);
+    if (curve) {
+      u.curve.value.fromArray(curve);
+      if (formula && obj.material.userData.wave !== formula) {
+        const shader = (obj.material.userData.base ??=
+          obj.material.vertexShader);
+        obj.material.vertexShader = shader.replace(
+          "cos(a*curve.y)",
+          "clamp(" + wave(formula) + ",-1.,1.)",
+        );
+        obj.material.userData.wave = formula;
+        obj.material.needsUpdate = true;
+      }
+    }
     u.kind.value = kind;
     u.tone.value.copy(rgb(color));
     u.size.value = scale * 0.7;
@@ -605,10 +695,15 @@ export class Game {
     melee = false,
   ) {
     const p = this.player;
+    let contact = false;
     for (const a of this.actors)
-      if (a.role !== "companion" && reach(a)) this.hit(a, value * this.power);
+      if (a.role !== "companion" && reach(a)) {
+        contact = true;
+        this.hit(a, value * this.power);
+      }
     this.land.props = this.land.props.filter((o) => {
       if (!reach(o)) return true;
+      contact = true;
       o.hp -= melee ? 1 : 2;
       if (o.hp <= 0) {
         this.fx(o, 5, "#ffe290", 0.6);
@@ -621,14 +716,32 @@ export class Game {
         o.vel.set(-Math.sin(p.yaw) * 6, 4, -Math.cos(p.yaw) * 6);
       return true;
     });
+    return contact;
   }
   simulate(dt: number) {
     const p = this.player,
       w = this.world,
       l = this.land,
       keys = this.keys;
+    if (this.cycle) {
+      this.cycleTime =
+        (this.cycleTime + dt / Math.max(0.02, w.timeScale)) %
+        this.cycle.duration;
+      Object.assign(
+        w,
+        this.cycle.frames[
+          Math.floor((this.cycleTime * 240) / this.cycle.duration)
+        ],
+      );
+    }
     this.t += dt;
-    this.combat.update(dt);
+    try {
+      this.combat.update(dt);
+    } catch (e) {
+      if (!p.oc.runtime) throw e;
+      this.combat.clear();
+      this.notify("Cast interrupted · Controls restored");
+    }
     const aerial = this.layout === "dogfight" && p.air;
     this.roll += (this.bank * 0.7 - this.roll) * Math.min(1, dt * 7);
     if (aerial) this.yaw -= this.roll * dt * 1.55;
@@ -882,6 +995,7 @@ export class Game {
     cam.updateProjectionMatrix();
     const r =
       Math.max(metrics.distance, (metrics.span * 1.1) / cam.aspect) *
+      (p.oc.hud?.camera === "orbit" ? 1.35 : 1) *
       this.zoom *
       (this.aiming && !this.photo ? 0.81 : 1);
     const target = new T.Vector3(
@@ -909,6 +1023,21 @@ export class Game {
     if (!this.photo) {
       cam.rotateZ(this.roll * 0.44);
       cam.position.y += this.combat.shake * Math.sin(this.t * 109);
+    }
+    if (!this.photo && p.oc.hud?.camera === "cockpit") {
+      p.body.visible = false;
+      cam.position.copy(target);
+      cam.lookAt(
+        target
+          .clone()
+          .add(
+            new T.Vector3(
+              -Math.sin(this.yaw),
+              -Math.tan(this.pitch),
+              -Math.cos(this.yaw),
+            ),
+          ),
+      );
     }
     this.frames++;
     this.period += Math.min(seconds, 1);
@@ -955,11 +1084,20 @@ export class Game {
         velocity: Math.round(this.velocity),
         stage: this.combat.stage,
         slot: this.combat.slot,
-        bike: this.land.mounted
+        bike: this.pilot
           ? "Dismount"
-          : this.land.bike(p.x, p.z, p.y)
-            ? "Ride"
-            : "",
+          : this.actors.some(
+                (a) =>
+                  a.role === "companion" &&
+                  a.oc.runtime?.rideable &&
+                  distance(a, p) < 9,
+              )
+            ? "Pilot"
+            : this.land.mounted
+              ? "Dismount"
+              : this.land.bike(p.x, p.z, p.y)
+                ? "Ride"
+                : "",
         hp: p.hp,
         weather: this.world.weather,
         biome:
@@ -995,6 +1133,8 @@ export class Game {
     window.removeEventListener("keyup", this.release);
     window.removeEventListener("blur", this.clear);
     const pipe = this.pipe;
+    this.player.body.release();
+    this.actors.forEach((a) => a.body.release());
     pipe.scene.traverse((o) => {
       if (o instanceof T.Mesh || o instanceof T.Points) {
         o.geometry.dispose();
