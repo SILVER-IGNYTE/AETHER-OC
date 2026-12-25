@@ -1,13 +1,6 @@
 import { parse } from "acorn";
 
 // Compile capability-only JS into bounded command buffers. No eval or dynamic property access.
-export const contract = `
-For EVERY new actor (including rideable objects) add a runtime object inside the OC (Inside rig for Imagine, at root for OC). Shape:
-{rideable:boolean,hud:{layout:"classic"|"flight"|"mech"|"dogfight"|"zero",camera:"cockpit"|"chase"|"orbit",arrangement:"arc"|"grid"|"radial",bindings:{up:"spell1",left:"blink"}},builder:string,spells:[6 objects {name,color:"#rrggbb",icon:"one symbol",wave:"sin(a*5+t*7)",charge,duration,cooldown,onCharge,onCast,onTick,onHit}]}
-All script strings are JS statements using ONLY the calls below. Numeric literals, quoted strings, + - * /, sin(x),cos(x), variable t (0..1), and repeat(6,i=>{ ... }) with index i. No other syntax. No imports, return, THREE or globals.
-builder creates an ENTIRE detailed articulated model in local meters around existing 'root' hip at world y=1, -z forward, one batch per joint. Use bone('id','parent',x,y,z,'leg'|'arm'|'wing'|'spring'|'spin'|'fixed'); mesh('id','orb'|'box'|'spike'|'gem'|'rod'|'leaf'|'rock'|'ring','#rrggbb',x,y,z,width,height,depth,rx,ry,rz,gloss); paint(x,y,w,h,gray0to255); paint edits 1024 relief atlas. rotations radians, gloss 0..1 or 2 neon. At least 2 moving bones and 5 meshes, max 40 bones 160 meshes. Layer details, eyes, hair, armor, spring chains. Example bone('L','root',-.2,0,0,'leg');mesh('L','rod','#7766dd',0,-.5,0,.3,1,.3,0,0,0,.6);
-Write six distinct ability programs. Each wave is a custom GLSL scalar expression using +,-,*,sin,cos, numbers, a (angle), h (particle seed) and t (life 0..1). Times in seconds. All four hooks required, onTick executes at 12Hz, onHit on contact. Available calls: vfx(forwardOffset,radius,spin,lobes,lift,travel); tone(startHz,endHz,seconds); push(forward,up); strike(forwardOffset,radius,damage); heal(amount); shield(seconds); summon(); echo(); Coordinates relative to caster. Design unique parametric shader shapes, motions, effects and timings. Example onTick:"vfx(t*12,1,8,5,2,-4);strike(t*12,2,6);". For world changes without a new actor omit rig. For changing spells alone use root programs (same six script objects as runtime.spells). For changing world laws over time include a worldScript string e.g. "gravity(1+sin(t*6.28));wind(t*4);clock(t*24);" t cycles from 0 to 1 over cycleSeconds (2 to 300). Other worldScript APIs: timeScale(number),terrain(number). For HUD-only changes supply hud at root. For riding use rig.runtime.rideable=true and omit spawn.`;
-
 type Cmd = [string, ...number[]];
 export type Script = {
   wave: string;

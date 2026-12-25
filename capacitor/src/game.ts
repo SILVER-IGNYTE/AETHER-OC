@@ -148,6 +148,10 @@ export class Game {
   lift = 0;
   fps = 60;
   combat: Combat;
+  throttle = 0;
+  drifting = false;
+  glide = new T.Vector2();
+  chase = false;
   pilot?: OC;
   manual?: Layout;
   aiming = false;
@@ -233,7 +237,7 @@ export class Game {
     const suit = this.actors.find(
       (a) =>
         a.role === "companion" &&
-        a.oc.runtime?.rideable &&
+        (a.oc.rideable || a.oc.runtime?.rideable) &&
         distance(a, this.player) < 9,
     );
     if (suit) {
@@ -314,6 +318,9 @@ export class Game {
     this.stick = [0, 0];
     this.lift = 0;
     this.boosting = false;
+    this.drifting = false;
+    this.throttle = 0;
+    this.glide.set(0, 0);
     this.bank = 0;
     this.combat.held = false;
   };
@@ -340,6 +347,8 @@ export class Game {
     this.notify("Piloting " + oc.name);
   }
   equip(oc: OC, permanent = true) {
+    this.chase = false;
+    this.throttle = 0;
     if (permanent) {
       this.pilot = undefined;
       this.base = oc;
@@ -755,7 +764,11 @@ export class Game {
     this.cool = this.cool.map((v) => Math.max(0, v - dt));
     const ix =
         this.stick[0] + Number(keys.has("KeyD")) - Number(keys.has("KeyA")),
-      iz = this.stick[1] + Number(keys.has("KeyS")) - Number(keys.has("KeyW"));
+      iz =
+        this.stick[1] -
+        (this.layout === "mech" ? this.throttle : 0) +
+        Number(keys.has("KeyS")) -
+        Number(keys.has("KeyW"));
     const len = Math.hypot(ix, iz),
       run = clamp(len, 0, 1);
     const sx = Math.sin(this.yaw),
@@ -768,8 +781,14 @@ export class Game {
       : this.dash > 0.52 && !this.blinkBurst
         ? dt * 35 * p.oc.dash
         : 0;
-    const dx = (ix * cz + iz * sx) * speed - boost * sx,
+    let dx = (ix * cz + iz * sx) * speed - boost * sx,
       dz = (iz * cz - ix * sx) * speed - boost * cz;
+    if (l.mounted && this.drifting) {
+      this.glide.lerp(new T.Vector2(dx / dt, dz / dt), 1 - Math.exp(-1.6 * dt));
+      dx = this.glide.x * dt;
+      dz = this.glide.y * dt;
+      this.roll += dt * 5 * (ix * 0.62 - this.roll);
+    } else this.glide.set(dx / dt, dz / dt);
     this.velocity = Math.hypot(dx, dz) / dt;
     p.x += dx;
     p.z += dz;
@@ -941,7 +960,12 @@ export class Game {
     this.weather.visible = ["Thunderstorm", "Starfall"].includes(w.weather);
     this.weather.position.copy(p.body.position);
     this.aura.position.copy(p.body.position);
-    this.aura.scale.setScalar(p.oc.scale);
+    this.aura.scale.setScalar(
+      p.oc.scale *
+        (this.boosting || p.strike > 0 || this.combat.stage !== "idle"
+          ? 1.6
+          : 1),
+    );
     for (const pts of [this.weather, this.aura]) {
       const u = pts.material.uniforms;
       const rain = w.weather === "Thunderstorm";
@@ -1024,7 +1048,12 @@ export class Game {
       cam.rotateZ(this.roll * 0.44);
       cam.position.y += this.combat.shake * Math.sin(this.t * 109);
     }
-    if (!this.photo && p.oc.hud?.camera === "cockpit") {
+    if (
+      !this.photo &&
+      !this.chase &&
+      this.layout === "mech" &&
+      p.oc.hud?.camera === "cockpit"
+    ) {
       p.body.visible = false;
       cam.position.copy(target);
       cam.lookAt(
@@ -1089,7 +1118,7 @@ export class Game {
           : this.actors.some(
                 (a) =>
                   a.role === "companion" &&
-                  a.oc.runtime?.rideable &&
+                  (a.oc.rideable || a.oc.runtime?.rideable) &&
                   distance(a, p) < 9,
               )
             ? "Pilot"
@@ -1143,6 +1172,7 @@ export class Game {
     });
     this.audio?.close();
     this.land.city.textures.forEach((t) => t.dispose());
+    pipe.u.eyeMap.value?.dispose();
     pipe.maps.forEach((m) => m.dispose());
     pipe.bloom.dispose();
     pipe.extract.geometry.dispose();

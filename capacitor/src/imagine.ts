@@ -1,13 +1,4 @@
-import {
-  contract,
-  buildRuntime,
-  hud,
-  programs,
-  cycle,
-  type Script,
-  type Runtime,
-  type HUD,
-} from "./runtime.ts";
+import { type cycle, type Script, type Runtime, type HUD } from "./runtime.ts";
 export const clamp = (x: number, a: number, b: number) =>
   Math.min(b, Math.max(a, x));
 export const weathers = [
@@ -36,6 +27,7 @@ export const plans = [
 ] as const;
 type Plan = (typeof plans)[number];
 export const elements: Record<string, string> = {
+  crimson: "#ff1847",
   wind: "#5fffe7",
   ice: "#96e4ff",
   fire: "#ff6432",
@@ -115,6 +107,7 @@ export type Spell = {
   color: string;
 };
 export type OC = Moves & {
+  rideable?: boolean;
   runtime?: Runtime;
   hud?: HUD;
   programs?: Script[];
@@ -632,182 +625,6 @@ export function sanitize(raw: any, oc = false) {
   } else if (raw.rig) out.rig = sanitize(raw.rig, true);
   return out;
 }
-export type Settings = {
-  provider: "Local" | "Gemini" | "OpenAI";
-  key: string;
-  url: string;
-  model: string;
-};
-export const initial: Settings = {
-  provider: "Local",
-  key: "",
-  url: "https://api.openai.com/v1/chat/completions",
-  model: "",
-};
-export async function compile(
-  s: Settings,
-  text: string,
-  images: string[],
-  oc: boolean,
-  signal: AbortSignal,
-  strict = false,
-  repair = "",
-): Promise<any> {
-  const gem = s.provider === "Gemini";
-  const rig =
-    "OC object: name, optional bindings mapping swipe directions up/down/left/right to jump, dash, blink, fly, spell1 through spell6, plan (humanoid|beast|dragon|serpent|construct|mech), scale (1 = 2m), wings, tails, legs, arms (counts), horns, ears, blade (bool), hair (length 0..2), width, depth (multipliers), palette [body,accent,hair,metal] in #rrggbb, parts array (up to 32 extra details, each {shape:orb|box|spike|gem,pos:[x,y,z],size:[x,y,z],color:#rrggbb}, y up, center at hips 1m high, forward -z, sizes full dimensions).";
-  const instruction =
-    "Return only a JSON object describing " +
-    (oc
-      ? rig
-      : "changes requested in this game world. Omit unchanged fields. Fields: " +
-        JSON.stringify(defaults) +
-        " weather options " +
-        weathers +
-        "; biome options " +
-        biomes +
-        "; optional layout (classic|flight|dogfight|mech|zero), bindings, build (board|bike|shrine|crystals), destination (city|north|south|east|west|plains), power and recharge (spell damage and cooldown multipliers), reset, heal, dismiss (boolean), spawn (boss|companion|rival), count, hazard (spikes|fire), sky,sun,aura colors #rrggbb, optional rig for new actor or player: " +
-        rig) +
-    " Also supports movement " +
-    JSON.stringify(moves) +
-    " and element (" +
-    Object.keys(elements) +
-    "), spells (exactly 6 objects {name,color:#rrggbb,kind:0 channel beam/1 warp strike/2 shield/3 domain/4 orbital barrage/5 summon or heal}). References: " +
-    images
-      .map((v, i) => (v ? ["front", "side", "back", "detail"][i] : ""))
-      .filter(Boolean)
-      .join(",") +
-    contract +
-    repair +
-    ". Request: " +
-    text;
-  const data = images.filter(Boolean);
-  const url = gem
-    ? "https://generativelanguage.googleapis.com/v1beta/models/" +
-      encodeURIComponent(s.model || "gemini-3.8-flash") +
-      ":generateContent"
-    : s.url;
-  if (new URL(url).protocol !== "https:")
-    throw Error("Enter an HTTPS chat completions URL.");
-  const body = gem
-    ? {
-        contents: [
-          {
-            parts: [
-              { text: instruction },
-              ...data.map((v) => ({
-                inlineData: { mimeType: "image/png", data: v.split(",")[1] },
-              })),
-            ],
-          },
-        ],
-        generationConfig: { responseMimeType: "application/json" },
-      }
-    : {
-        model: s.model || "gpt-4o-mini",
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "text", text: instruction },
-              ...data.map((url) => ({ type: "image_url", image_url: { url } })),
-            ],
-          },
-        ],
-        response_format: { type: "json_object" },
-      };
-  const send = (address: string) =>
-    fetch(address, {
-      method: "POST",
-      signal,
-      redirect: "error",
-      headers: {
-        "Content-Type": "application/json",
-        ...(gem
-          ? { "x-goog-api-key": s.key }
-          : { Authorization: "Bearer " + s.key }),
-      },
-      body: JSON.stringify(body),
-    });
-  let result = await send(url);
-  if (
-    gem &&
-    (!s.model || s.model === "gemini-3.8-flash") &&
-    [404, 429, 500, 502, 503, 504].includes(result.status)
-  )
-    result = await send(
-      url.replace("gemini-3.8-flash", "gemini-3.5-flash-lite"),
-    );
-  if (!result.ok)
-    throw Error(
-      "Provider returned " + result.status + ". Check key, quota and model.",
-    );
-  const j = await result.json();
-  try {
-    const source = gem
-      ? j.candidates[0].content.parts
-          .filter((p: any) => !p.thought)
-          .map((p: any) => p.text)
-          .join("")
-      : j.choices[0].message.content;
-    if (typeof source !== "string" || source.length > 96000)
-      throw Error("Incomplete bundle");
-    const raw = JSON.parse(source.trim().replace(/^```(?:json)?|```$/gi, ""));
-    if (!oc && raw.runtime && !raw.rig) raw.rig = { runtime: raw.runtime };
-    const answer = sanitize(raw, oc),
-      model = oc ? raw : raw.rig;
-    if (strict && !oc && raw.spawn && !model)
-      throw Error("Include rig.runtime for spawned entities");
-    if (!oc && raw.worldScript) {
-      const c = cycle(raw.worldScript, raw.cycleSeconds);
-      answer.cycle = {
-        duration: c.duration,
-        frames: c.frames.map((frame) => sanitize(frame)),
-      };
-    }
-    if (!oc && raw.programs) answer.programs = programs(raw.programs);
-    if (strict && raw.spells && !raw.programs && !model)
-      throw Error("Use programs with all 6 hooks for spell changes");
-    if (model?.runtime || (strict && model)) {
-      const runtime = buildRuntime(model.runtime);
-      const target = oc ? answer : answer.rig;
-      target.runtime = runtime;
-      target.hud = runtime.hud;
-      target.bindings = { ...target.bindings, ...runtime.hud.bindings };
-      target.spells = runtime.spells.map(({ name, color, icon }, kind) => ({
-        name,
-        color,
-        icon,
-        kind,
-      }));
-      if (runtime.rideable && !oc) delete answer.spawn;
-    }
-    if (raw.hud) {
-      answer.hud = hud(raw.hud);
-      answer.bindings = { ...answer.bindings, ...answer.hud.bindings };
-      if (answer.hud.layout) answer.layout = answer.hud.layout;
-    }
-    if (!Object.keys(answer).length)
-      throw Error("Empty scene. Build the requested object in rig.runtime.");
-    return answer;
-  } catch (e) {
-    if (!repair && !signal.aborted)
-      return compile(
-        s,
-        text,
-        images,
-        oc,
-        signal,
-        strict,
-        " Regenerate complete JSON to fix this error: " +
-          String(e).slice(0, 140),
-      );
-    throw Error(
-      "Generation failed after one repair. " + String(e).slice(0, 160),
-    );
-  }
-}
-
 export async function readImage(file: File, max = 768) {
   const img = new Image();
   const url = URL.createObjectURL(file);
@@ -948,7 +765,7 @@ function traits(t: string, aspect: number, profile: number[], feet: number) {
           ? 0.55
           : /titan|colossal/.test(t)
             ? 9
-            : /giant|huge/.test(t)
+            : /giant|huge|massive/.test(t)
               ? 4
               : dragon || snake
                 ? 1.7
@@ -1100,10 +917,10 @@ export async function summon(
 }
 export const starter: OC = {
   id: "default",
-  name: "Aeris",
+  name: "Blade",
   plan: "humanoid",
-  description: "Knight of the sky islands",
-  palette: ["#202f61", "#3561cf", "#ecf2ff", "#ffd26f"],
+  description: "Silver-haired sentinel of the outer gates",
+  palette: ["#202334", "#ff1542", "#eff6ff", "#c3d3e6"],
   profile: [],
   width: 1,
   depth: 1,
@@ -1116,9 +933,22 @@ export const starter: OC = {
   horns: false,
   ears: false,
   blade: true,
-  hair: 1.1,
-  element: "wind",
-  spells: spells("", "wind"),
+  hair: 0.39,
+  element: "crimson",
+  spells: [
+    "Scarlet Arc",
+    "Flash Step",
+    "Obsidian Guard",
+    "Eclipse Domain",
+    "Crimson Blades",
+    "Warden Summon",
+  ].map((name, kind) => ({
+    name,
+    kind,
+    color: ["#ff4567", "#fff1ee", "#c9d8ff", "#fb94b5", "#ff2044", "#ffb787"][
+      kind
+    ],
+  })),
   ...moves,
   fly: true,
   wall: true,

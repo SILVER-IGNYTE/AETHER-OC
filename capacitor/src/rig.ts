@@ -1,3 +1,4 @@
+import { sculpt } from "./sculpt";
 import { atlas } from "./atlas";
 import * as T from "three";
 import { Batch } from "./geometry";
@@ -104,6 +105,59 @@ export class Rig extends T.Group {
     if (o.runtime) this.generate(o, mat as T.ShaderMaterial);
     else {
       if (mech) {
+        b.contour(
+          base,
+          [0, 0, 0],
+          [
+            [0.13, -0.22],
+            [0.221, -0.184],
+            [0.354, 0.18],
+            [0.398, 0.35],
+            [0.191, 0.51],
+            [0.026, 0.54],
+          ],
+          0.79,
+          0.63,
+        );
+        b.shape(
+          "orb",
+          "#274b70",
+          [0, 0.27, -0.21],
+          [0.52, 0.51, 0.39],
+          undefined,
+          1.1,
+        );
+        b.shape("orb", base, [0, 0.18, -0.32], [0.32, 0.1, 0.24]);
+        b.shape("orb", base, [0, 0.276, -0.259], [0.32, 0.285, 0.076]);
+        for (const d of [-1, 1]) {
+          b.strand(
+            accent,
+            [
+              [d * 0.16, 0.1, -0.31],
+              [d * 0.218, 0.33, -0.326],
+              [d * 0.096, 0.479, -0.2],
+            ],
+            0.022,
+            1,
+            2,
+          );
+          b.shape(
+            "rod",
+            gold,
+            [d * 0.5, 0.414, -0.28],
+            [0.15, 0.75, 0.15],
+            [Math.PI / 2, 0, 0],
+            0.84,
+          );
+          b.shape(
+            "orb",
+            accent,
+            [d * 0.5, 0.414, -0.657],
+            [0.114, 0.114, 0.032],
+            undefined,
+            2,
+          );
+        }
         for (let i = 0; i < 5; i++) {
           b.band(
             i % 2 ? gold : base,
@@ -173,211 +227,7 @@ export class Rig extends T.Group {
           2,
         );
       } else if (human) {
-        b.band(base, [0, 0.14, 0], 0.204, 0.14, 0.39, 0.78);
-        b.band(white, [0, 0.323, 0], 0.22, 0.197, 0.14, 0.75, 0.25);
-        b.band(gold, [0, 0.39, 0], 0.21, 0.227, 0.022, 0.76, 0.85);
-        b.band(gold, [0, 0.027, 0], 0.166, 0.177, 0.065, 0.83, 0.6);
-        b.band(base, [0, -0.135, 0], 0.166, 0.331, 0.31, 0.78);
-        b.band(gold, [0, -0.292, 0], 0.33, 0.337, 0.019, 0.78, 0.65);
-        b.band(white, [0, -0.31, 0], 0.33, 0.359, 0.035, 0.78);
-        b.band(base, [0, 0.432, 0], 0.135, 0.213, 0.085, 0.88);
-        b.shape("rod", skin, [0, 0.49, 0], [0.127, 0.25, 0.13]);
-        b.shape("orb", skin, [0, 0.676, -0.016], [0.409, 0.46, 0.389]);
-        for (const side of [-1, 1]) {
-          const eye = new Batch();
-          eye.shape(
-            "orb",
-            white,
-            [side * 0.085, 0.663, -0.19],
-            [0.101, 0.096, 0.035],
-            [0, -side * 0.32, 0],
-          );
-          eye.shape(
-            "orb",
-            base,
-            [side * 0.086, 0.662, -0.205],
-            [0.062, 0.09, 0.02],
-          );
-          eye.shape(
-            "orb",
-            accent,
-            [side * 0.086, 0.65, -0.21],
-            [0.048, 0.055, 0.019],
-            undefined,
-            1.23,
-          );
-          eye.shape(
-            "orb",
-            white,
-            [side * 0.077, 0.68, -0.22],
-            [0.019, 0.022, 0.012],
-          );
-          eye.shape(
-            "orb",
-            base,
-            [side * 0.092, 0.706, -0.2],
-            [0.113, 0.018, 0.016],
-            [0, -side * 0.35, side * 0.12],
-          );
-          eye.shape(
-            "orb",
-            gold,
-            [side * 0.088, 0.638, -0.221],
-            [0.024, 0.012, 0.006],
-            undefined,
-            1.2,
-          );
-          const eyeMesh = eye.mesh(mat);
-          eyeMesh.position.y = -0.66;
-          this.eyes.add(eyeMesh);
-          this.eyes.position.y = 0.66;
-          this.torso.add(this.eyes);
-          b.shape(
-            "gem",
-            gold,
-            [side * 0.208, 0.571, 0],
-            [0.048, 0.154, 0.052],
-            undefined,
-            0.8,
-          );
-          b.shape(
-            "gem",
-            accent,
-            [side * 0.204, 0.326, 0.135],
-            [0.117, 0.263, 0.08],
-            [0, 0, -side * 0.46],
-            0.64,
-          );
-        }
-        b.shape("orb", "#b36263", [0, 0.563, -0.191], [0.041, 0.009, 0.008]);
-        if (o.hair > 0) {
-          b.shape(
-            "orb",
-            hair,
-            [0, 0.764, 0.03],
-            [0.487, 0.414, 0.468],
-            undefined,
-            0.37,
-          );
-          b.shape(
-            "orb",
-            hair,
-            [0, 0.688, 0.108],
-            [0.45, 0.453, 0.349],
-            undefined,
-            0.24,
-          );
-          for (let i = -5; i <= 5; i++) {
-            const x = i * 0.042;
-            b.strand(
-              hair,
-              [
-                [x * 0.48, 0.915, 0],
-                [x, 0.841, -0.122],
-                [x, 0.776, -0.184 + Math.abs(x) * 0.44],
-                [
-                  x * 1.18 - 0.036,
-                  0.653 + Math.sin(i * 4) * 0.05 - Math.abs(x) * 0.23,
-                  -0.212 + Math.abs(x) * 0.53,
-                ],
-              ],
-              0.053,
-              0.55,
-              0.3,
-            );
-          }
-          for (const d of [-1, 1]) {
-            b.strand(
-              hair,
-              [
-                [d * 0.12, 0.86, -0.06],
-                [d * 0.214, 0.65, -0.095],
-                [d * 0.234, 0.46, -0.08],
-                [d * 0.259, 0.28, -0.17],
-              ],
-              0.058,
-              0.85,
-            );
-            b.shape(
-              "gem",
-              gold,
-              [d * 0.194, 0.746, 0.186],
-              [0.075, 0.27, 0.077],
-              [0.23, 0, -d * 0.67],
-              0.7,
-            );
-            b.shape(
-              "gem",
-              accent,
-              [d * 0.186, 0.714, 0.217],
-              [0.092, 0.141, 0.065],
-              undefined,
-              0.55,
-            );
-          }
-          for (let i = -3; i <= 3; i++) {
-            const lock = new T.Bone(),
-              l = new Batch();
-            lock.position.set(i * 0.046, 0.831, 0.152);
-            this.torso.add(lock);
-            const len = o.hair * (0.82 - Math.abs(i) * 0.07);
-            l.strand(
-              hair,
-              [
-                [0, 0, 0],
-                [i * 0.02, -len * 0.32, 0.106],
-                [i * 0.03 + 0.04, -len * 0.72, 0.155],
-                [i * 0.055 + 0.129, -len, 0.23],
-              ],
-              0.069,
-              0.52,
-              0.33,
-            );
-            lock.add(l.mesh(mat));
-            this.chains.push({ bone: lock, v: 0, rest: i * 0.042, hair: true });
-          }
-        }
-        for (const d of [-1, 1]) {
-          const cloth = new Batch(),
-            cape = new T.Bone();
-          cape.position.set(0.12 * d, 0.365, 0.106);
-          this.torso.add(cape);
-          const pts: V[] = [
-            [0, 0, 0],
-            [0.056 * d, -0.39, 0.11],
-            [0.154 * d, -0.885, 0.218],
-            [0.292 * d, -1.204, 0.43],
-          ];
-          cloth.strand(accent, pts, 0.152, 0.28, 0.17);
-          cloth.strand(
-            gold,
-            pts.map(([x, y, z], j) => [
-              x + d * 0.131 * (1 - (j * j) / 9),
-              y,
-              z + 0.016,
-            ]),
-            0.017,
-            0.9,
-            0.5,
-          );
-          cloth.shape(
-            "gem",
-            gold,
-            [0.13 * d, -0.76, 0.226],
-            [0.099, 0.279, 0.032],
-            [-0.24, 0, d * 0.22],
-            0.68,
-          );
-          cloth.shape(
-            "gem",
-            base,
-            [0.13 * d, -0.76, 0.24],
-            [0.057, 0.18, 0.024],
-            [-0.24, 0, d * 0.22],
-          );
-          cape.add(cloth.mesh(mat));
-          this.chains.push({ bone: cape, v: 0, rest: d * 0.02, hair: true });
-        }
+        sculpt(this, b, mat);
       } else if (geo) {
         b.shape("orb", accent, [0, 0, 0], [0.62, 0.62, 0.62], undefined, 2);
         for (let i = 0; i < 8; i++) {
@@ -591,18 +441,10 @@ export class Rig extends T.Group {
           r = human ? (arm ? 0.057 : 0.089) : 0.142;
         pivot.rotation.z = d * (arm ? 0.187 : 0.068);
         knee.position.y = -l;
-        upper.band(
-          human && arm ? white : base,
-          [0, -l * 0.5, 0],
-          r,
-          r * 0.82,
-          l,
-          1,
-          0.22,
-        );
+        upper.band(base, [0, -l * 0.5, 0], r, r * 0.82, l, 1, 0.22);
         upper.shape(
           "orb",
-          arm ? accent : base,
+          human ? base : arm ? accent : base,
           [0, 0, 0],
           [r * 2.65, r * 2.9, r * 2.65],
           undefined,
@@ -626,7 +468,7 @@ export class Rig extends T.Group {
           undefined,
           0.52,
         );
-        if (o.blade && arm && j === 1) {
+        if (o.blade && !human && arm && j === 1) {
           const blade = new T.Bone(),
             s = new Batch();
           blade.position.set(0.041, -l, 0);
@@ -651,6 +493,38 @@ export class Rig extends T.Group {
           s.shape("gem", gold, [0, 0.23, 0], [0.09, 0.18, 0.09]);
           blade.add(s.mesh(mat));
           knee.add(blade);
+        }
+        if (human) {
+          upper.strand(
+            accent,
+            [
+              [d * r * 0.86, 0, r * 0.71],
+              [d * r * 0.84, -l * 0.48, r * 0.56],
+              [d * r * 0.69, -l * 0.98, r * 0.52],
+            ],
+            0.01,
+            1,
+            2,
+          );
+          lower.band(
+            gold,
+            [0, -l * 0.83, 0],
+            r * 0.82,
+            r * 0.8,
+            0.018,
+            0.98,
+            0.92,
+          );
+          if (arm)
+            upper.band(
+              gold,
+              [0, -l * 0.17, 0],
+              r * 1.3,
+              r * 1.18,
+              0.027,
+              1,
+              0.87,
+            );
         }
         if (mech) {
           upper.shape(

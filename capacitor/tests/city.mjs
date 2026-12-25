@@ -213,7 +213,7 @@ try {
   console.log(effects);
   assert.equal(effects.gl, 0);
   assert.ok(effects.companion && effects.metrics.radius > 0);
-  assert.deepEqual(effects.atlas, [1024, 1024, 1024, 2048, 2048, 2048]);
+  assert.deepEqual(effects.atlas, [2048, 2048, 2048, 2048, 2048, 2048]);
   for (const phases of effects.records)
     assert.deepEqual(phases, ["wind-up", "active", "impact", "idle"]);
   await imagine("reset");

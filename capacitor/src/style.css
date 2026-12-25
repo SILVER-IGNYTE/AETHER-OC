@@ -1495,3 +1495,69 @@ output {
     bottom: 53%;
   }
 }
+
+.profile span.blade-avatar {
+  background: url(/title.webp) 76% 4% / 490% auto no-repeat;
+  border: 2px solid #ff5676;
+}
+.brain {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 7px;
+  align-items: center;
+  border: 1px solid #789bb87a;
+  border-radius: 14px;
+  padding: 12px;
+  margin: 10px 0;
+  background: #366ba20d;
+}
+.brain button {
+  background: #1e3764;
+  color: #fff;
+  border-radius: 12px;
+  padding: 9px 12px;
+  font-weight: 800;
+  font-size: 13px;
+}
+.brain button:last-child {
+  background: transparent;
+  color: inherit;
+  border: 1px solid #798eb6;
+  grid-column: 1/-1;
+}
+.brain progress,
+.brain small {
+  grid-column: 1/-1;
+  width: 100%;
+}
+.home .start button.primary:before {
+  background: linear-gradient(105deg, #981637, #e23351 55%, #921637);
+}
+
+.hud .telemetry :is(label, button) {
+  pointer-events: auto;
+  grid-column: 1/-1;
+}
+.hud .telemetry input {
+  display: block;
+  width: 96px;
+  pointer-events: auto;
+  accent-color: #ffbf74;
+}
+.hud .telemetry button {
+  border-radius: 8px;
+  border: 1px solid #9eccff66;
+  background: #284069;
+  color: white;
+  padding: 6px 9px;
+}
+.hud .spells[data-shape="radial"] button:not(.spell-label) {
+  border-radius: 50%;
+}
+@media (max-height: 540px) {
+  .hud.mech-hud .telemetry {
+    top: 24%;
+    gap: 2px 5px;
+    padding: 6px;
+  }
+}

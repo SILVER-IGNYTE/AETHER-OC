@@ -19,6 +19,8 @@
     "@capacitor/core": "^7.6.11",
     "@fontsource/cinzel": "^5.3.1",
     "@fontsource/nunito-sans": "^5.3.1",
+    "@huggingface/transformers": "^4.3.2",
+    "@mlc-ai/web-llm": "^0.2.89",
     "acorn": "^8.19.2",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",

@@ -56,7 +56,7 @@ const toonFS =
 varying vec3 world,N,col;
 varying float glossy;
  varying vec3 tileUV;
- uniform sampler2D surfaceTex,relief,emission;
+ uniform sampler2D surfaceTex,relief,emission,eyeMap;
  uniform vec3 lightPos,lightRGB;
  void main(){
  vec3 n=normalize(N),v=normalize(cameraPosition-world);
@@ -70,6 +70,10 @@ varying float glossy;
  cloth*=.72+texture2D(surfaceTex,uv).rgb*.49;
  glint=texture2D(emission,uv).rgb*(cell==2.?1.1:.32);
  }
+ if(abs(glossy-1.23)<.005){
+   vec4 iris=texture2D(eyeMap,tileUV.xy);
+   gl_FragColor=vec4(col*(.14+iris.r*1.9)+vec3(iris.g),1.);return;
+ }
  float l=dot(n,sunDir);
  float ramp=.36*smoothstep(-.26,-.17,l)+.64*smoothstep(.24,.36,l);
  vec3 base=mix(cloth*vec3(.52,.57,.76),cloth*vec3(1.06,1.03,.96),ramp);
@@ -78,6 +82,14 @@ varying float glossy;
  vec3 c=base*mix(vec3(.64,.67,.91),vec3(1.),day)*mix(vec3(1.),skyTint,.28);
  if(tileUV.z>.5)c=max(c,vec3(.023,.033,.062))+rim*vec3(.11,.21,.36);
  c+=max(0.,glossy)*(.44*spec*sunColor+rim*vec3(.19,.25,.38));
+ if(glossy>.49&&glossy<1.2){
+   float vh=clamp(dot(v,normalize(sunDir+v)),0.,1.);
+   vec3 F=mix(vec3(.04),cloth,.68)+vec3(.48)*pow(1.-vh,5.);
+   float nh=max(0.,dot(n,normalize(sunDir+v)));
+   float alpha=.105;
+   float d=alpha/pow(nh*nh*(alpha-1.)+1.,2.);
+   c+=F*d*.22*sunColor*max(l,0.);
+ }
  c+=glint+lightRGB/(1.+dot(world-lightPos,world-lightPos)*.52);
  if(glossy>1.4)c=col*1.7;
  gl_FragColor=vec4(atmosphere(c+flash*.45,world),1.);
@@ -118,6 +130,7 @@ export class Pipeline {
   u = {
     lightPos: { value: new T.Vector3() },
     lightRGB: { value: new T.Color(0) },
+    eyeMap: { value: null as T.Texture | null },
     surfaceTex: { value: null as T.Texture | null },
     relief: { value: null as T.Texture | null },
     emission: { value: null as T.Texture | null },
@@ -198,7 +211,44 @@ export class Pipeline {
       alpha: false,
     });
     const aniso = this.renderer.capabilities.getMaxAnisotropy();
-    this.maps = [...atlas(1024, aniso), ...atlas(2048, aniso)];
+    const eyes = document.createElement("canvas");
+    eyes.width = eyes.height = 1024;
+    const ctx = eyes.getContext("2d")!;
+    const g = ctx.createRadialGradient(512, 448, 38, 512, 512, 510);
+    for (const [n, c] of [
+      [0, "#080000"],
+      [0.23, "#090000"],
+      [0.26, "#ff0000"],
+      [0.72, "#a00000"],
+      [0.95, "#180000"],
+      [1, "#040000"],
+    ] as const)
+      g.addColorStop(n, c);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 1024, 1024);
+    for (let j = 0; j < 88; j++) {
+      const a = j * 2.4;
+      ctx.strokeStyle = "rgba(255,0,0,.37)";
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(512 + Math.sin(a) * 186, 512 + Math.cos(a) * 186);
+      ctx.lineTo(512 + Math.sin(a) * 413, 512 + Math.cos(a) * 413);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#00ff00";
+    for (const [x, y, r] of [
+      [286, 260, 91],
+      [751, 700, 33],
+      [662, 840, 21],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const eyeMap = new T.CanvasTexture(eyes);
+    eyeMap.anisotropy = aniso;
+    this.u.eyeMap.value = eyeMap;
+    this.maps = [...atlas(2048, aniso, [], true), ...atlas(2048, aniso)];
     [this.u.surfaceTex.value, this.u.relief.value, this.u.emission.value] =
       this.maps;
     this.hdr = this.renderer.extensions.has("EXT_color_buffer_float");

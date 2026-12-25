@@ -1,8 +1,10 @@
-import type { OC, Settings, Rewrite } from "./imagine";
+import type { OC, Rewrite } from "./imagine";
 import type { HUD } from "./runtime";
 export type Entry = {
   key: string;
   label: string;
+  source?: string;
+  views?: number;
   created: number;
   studio: boolean;
   actor?: OC;
@@ -10,21 +12,13 @@ export type Entry = {
   ride?: boolean;
 };
 export async function identity(
-  s: Settings,
+  engine: string,
   studio: boolean,
   text: string,
   images: string[],
 ) {
   const bytes = new TextEncoder().encode(
-    JSON.stringify([
-      3,
-      s.provider,
-      s.model,
-      s.provider === "OpenAI" ? s.url : "",
-      studio,
-      text,
-      images,
-    ]),
+    JSON.stringify([4, engine, studio, text, images]),
   );
   return Array.from(
     new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),

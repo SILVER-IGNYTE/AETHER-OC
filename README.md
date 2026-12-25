@@ -30,17 +30,18 @@ Move with the left stick and drag the world to turn. Hold a spell to charge, the
 
 AI OC Summon accepts front, side, back and detail images. For best offline results, use a single subject on a transparent or plain background with the whole silhouette visible. Describe ambiguous details such as hidden limbs and tail count. For example, try “Akari, a winged fox with three tails, light-speed dash and ice magic. Swipe up to cast spell 4.”
 
-The offline generator uses contours, color samples and creator notes to assemble articulated parts. The optional online mode sends prompts and selected images to the configured provider for a structured character description. Both paths use procedural geometry and supported spell behaviors. They cannot reproduce every detail of an arbitrary drawing. Use only images you have permission to share with your selected provider.
+## Offline AI
 
-## Cloud runtime and offline library
+Blade is playable immediately. Imagine and AI OC Summon use a local scene compiler and pixel analysis on first launch. For a rideable mech, try “Summon a massive mech that I can ride and control. Make sure it can shoot and fly.” Tap the cannon reticle to fire. Use the throttle, Fly, Switch view and Dismount controls. Hold Drift while steering a hoverboard.
 
-Open **Settings** and select **Gemini** or **OpenAI** to enable script generation in both Imagine and AI OC Summon. Gemini tries `gemini-3.8-flash` and then `gemini-3.5-flash-lite` on model, quota or temporary server errors. Availability depends on the provider and account. Set a different model explicitly if needed. Use an HTTPS chat-completions endpoint with image and JSON support for OpenAI. The API key lives in memory for this session. Each generation, fallback or repair request can incur provider charges.
+Select **Download Offline AI Brain** in Settings, Imagine or AI OC Summon while connected. The game downloads public model and runtime files from Hugging Face, jsDelivr and the WebLLM library host. Text and images stay on the device. There is no account, metered inference or service charge. Data transfer and storage depend on your device and connection.
 
-Try “Make me a giant mech that I can ride and control.” Use **Dismount** to leave a rideable actor and **Pilot** to take control again. For a world script, try “Pulse gravity from zero to double and back every 15 seconds.” The Local setting retains procedural generation and applies a sky tint to otherwise unrecognized text. Cloud generation requires a configured key.
+- **Compact CPU download** uses quantized MiniLM text embeddings and ResNet-18 image classification via Transformers.js v4 and WebAssembly. Allow roughly 65 MB for model and runtime files.
+- **Full download** tries WebGPU, with WebAssembly fallback for the compact models. On compatible GPUs with shader-f16, WebLLM also attempts Qwen3.5-2B-q4f16_1-MLC. Its weights are about 1.06 GB and WebLLM estimates about 2.25 GB of graphics memory. Model loading and inference run in a dedicated worker. Read the status in Settings to see which models loaded.
+- Qwen emits schema-constrained descriptions. MiniLM supplies semantic intent, ResNet supplies visual labels, and Canvas samples silhouettes and palettes. Geometry and spell behaviors are assembled from supported components. Reference matching is approximate and some concepts will have a simpler interpretation.
+- The browser caches weights and the game requests persistent storage. A browser may deny persistence. Clearing site data or uninstalling the app can remove models and creations. Players can keep using immediate synthesis if model loading fails.
 
-The runtime compiles generated JavaScript statements through Acorn into bounded commands. A builder creates a hierarchy of Three.js bones with geometry batched by joint. Paint operations edit the relief atlas before normal map generation. Six hook programs can emit particles, sounds, impulses, shields, summons and hit effects. The particle shader accepts bounded scalar expressions. No generated code receives network, DOM, storage, API keys or unrestricted Three.js access. Invalid output triggers one regeneration attempt. A failed cast clears its effects and releases the controls. The script contract and operation limits live in `capacitor/src/runtime.ts`.
-
-Identical requests use an IndexedDB entry keyed by provider, model, endpoint, operation, trimmed prompt and four ordered image slots. Open **Offline library** inside the corresponding modal to reuse a saved result after restarting, even in Local mode. The cache can retain prompt text, actor data and a reference thumbnail. Delete entries using their trash icons. OC roster entries are separate. Storage is specific to the app or browser origin and can be lost when app data is cleared. **Settings → Title artwork** saves a custom image on this device.
+Identical requests use IndexedDB entries keyed by the active engine, operation, prompt and ordered image slots. Open **Offline library** in the corresponding modal to reuse a result after restarting. The library can retain prompt text, actor data and a reference image. Its trash icons remove cached entries. OC roster saves are separate. **Settings → Title artwork** changes the backdrop locally.
 
 ## Verification
 
@@ -55,4 +56,4 @@ node tests/city.mjs
 npm run offline
 ```
 
-The city test uses offline touch emulation and SwiftShader, checks WebGL errors, and saves screenshots in `scratch/`. The engine tests mock remote providers. For device performance checks, enable the FPS display in Settings on the target tablet and compare plaza, flight and combat frame rates after adaptive resolution settles.
+The city test uses offline touch emulation and SwiftShader, checks WebGL errors, and saves screenshots in `scratch/`. For the optional CPU neural test, run `bash scripts/test-models.sh` and then `node tests/neural.mjs`. It serves the real model files from ignored test storage on the initial run and blocks subsequent network requests to check offline reload, four-image inference and a paraphrased world request. For device performance checks, enable the FPS display in Settings on the target tablet and compare plaza, flight and combat frame rates after adaptive resolution settles.

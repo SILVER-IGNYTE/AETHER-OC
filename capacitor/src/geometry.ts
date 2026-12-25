@@ -7,7 +7,7 @@ function color(c: string) {
 }
 const prim = {
   box: new T.BoxGeometry(),
-  orb: new T.SphereGeometry(0.5, 10, 7),
+  orb: new T.SphereGeometry(0.5, 14, 10),
   rock: new T.DodecahedronGeometry(0.55, 0),
   leaf: new T.IcosahedronGeometry(0.56, 0),
   gem: new T.OctahedronGeometry(0.5),
@@ -80,14 +80,37 @@ export class Batch {
     for (let i = 0; i < (g.index?.count || v.count); i++)
       this.idx.push(offset + (g.index ? g.index.getX(i) : i));
   }
+  contour(
+    c: C,
+    pos: V,
+    points: [number, number][],
+    depth = 1,
+    s = 0.28,
+    segments = 18,
+  ) {
+    const shell = new T.LatheGeometry(
+      points.map(([r, y]) => new T.Vector2(r, y)),
+      segments,
+    );
+    shell.computeVertexNormals();
+    this.shape(shell, c, pos, [1, 1, depth], [0, 0, 0], s);
+  }
   band(c: C, pos: V, top: number, bottom: number, h: number, depth = 1, s = 0) {
-    this.shape(
-      new T.CylinderGeometry(top, bottom, h, 16),
+    const l = h * 0.5;
+    this.contour(
       c,
       pos,
-      [1, 1, depth],
-      [0, 0, 0],
+      [
+        [0, -l],
+        [bottom * 0.88, -l],
+        [bottom, -l * 0.88],
+        [top, l * 0.82],
+        [top * 0.92, l],
+        [0, l],
+      ],
+      depth,
       s,
+      12,
     );
   }
   strand(c: C, points: V[], width: number, depth = 1, s = 0.45) {
@@ -105,6 +128,7 @@ export class Batch {
       vec.add(p);
       a.setXYZ(i, vec.x, vec.y, vec.z);
     }
+    g.computeVertexNormals();
     this.shape(g, c, [0, 0, 0], [1, 1, 1], [0, 0, 0], s);
   }
   mesh(mat: T.Material) {

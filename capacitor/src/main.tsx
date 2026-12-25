@@ -1,3 +1,5 @@
+import { download, stop, useBrain, predict, restoreBrain } from "./brain";
+import { synthesize } from "./synthesis";
 import {
   history,
   identity,
@@ -59,14 +61,9 @@ import {
 } from "lucide-react";
 import {
   clamp,
-  compile,
-  initial,
-  parse,
   readImage,
   roster,
   starter,
-  summon,
-  type Settings,
   type OC,
   type Spell,
 } from "./imagine";
@@ -254,9 +251,9 @@ function App() {
     [busy, wait] = useState(false),
     [loading, load] = useState(false);
   const [err, error] = useState(""),
-    [message, setMessage] = useState(""),
-    [settings, save] = useState(initial),
-    [draft, edit] = useState(initial);
+    [message, setMessage] = useState("");
+  const brain = useBrain();
+  useEffect(() => restoreBrain(), []);
   const [oc, select] = useState(starter),
     [saved, list] = useState<OC[]>([]),
     [info, report] = useState<Status>(),
@@ -277,7 +274,7 @@ function App() {
   };
   const show = (m: Modal) => {
     error("");
-    if (m === "settings") edit(settings);
+
     open(m);
     game.current?.clear();
   };
@@ -351,7 +348,7 @@ function App() {
     report(undefined);
     select(starter);
   };
-  const live = settings.provider !== "Local";
+
   async function activate(item: Entry) {
     const { actor, patch, ride, studio } = item;
     if (studio && actor) {
@@ -383,63 +380,31 @@ function App() {
       120000,
     );
     try {
-      const key = await identity(settings, studio, text, images);
+      const key = await identity(
+        brain.phase === "ready" ? brain.label : "instant",
+        studio,
+        text,
+        images,
+      );
       const cached = await getEntry(key).catch(() => undefined);
       if (controller.signal.aborted) return;
       if (cached) {
         await activate(cached);
         return;
       }
-      const result = live
-        ? await compile(settings, text, images, studio, controller.signal, true)
-        : studio
-          ? {}
-          : parse(text);
+      const prediction = await predict(text, images, studio, controller.signal);
       if (controller.signal.aborted) return;
       const item: Entry = {
         key,
         created: Date.now(),
         studio,
+        source: prediction ? brain.label : "instant",
+        views: prediction?.labels.length,
         label: text.slice(0, 76) || "Image reference",
+        ...(await synthesize(text, images, studio, prediction)),
       };
-      if (studio) item.actor = await summon(text, images, result);
-      else {
-        const ride =
-          !!result.rig?.runtime?.rideable ||
-          (!live &&
-            /mech|robot/i.test(text) &&
-            /ride|pilot|control/i.test(text));
-        if (result.rig || ride || (!live && images.some(Boolean)))
-          item.actor = await summon(
-            text,
-            images,
-            result.rig ||
-              (ride
-                ? {
-                    plan: "mech",
-                    scale: /giant|huge/i.test(text) ? 4 : 1.6,
-                    fly: true,
-                  }
-                : {}),
-          );
-        if (!live && !item.actor && !Object.keys(result).length) {
-          const seed = [...text].reduce(
-            (n, c) => (Math.imul(31, n) + c.charCodeAt(0)) | 0,
-            1,
-          );
-          result.sky = "#" + (seed & 0xffffff).toString(16).padStart(6, "0");
-          result.aura = result.sky;
-          item.label = "Local tint · " + item.label;
-        }
-        item.ride = ride;
-        if (ride) delete result.spawn;
-        delete result.rig;
-        item.patch = result;
-      }
       if (controller.signal.aborted) return;
       await activate(item);
-      if (item.label.startsWith("Local tint ·"))
-        notify("Local sky tint · Use a cloud provider for custom scripts");
       try {
         await remember(item);
         setArchive(await history());
@@ -480,19 +445,7 @@ function App() {
     move([(x / f) * r.width * 0.29, (y / f) * r.width * 0.29]);
     game.current!.stick = [x / f, y / f];
   }
-  function saveSettings() {
-    if (draft.provider !== "Local" && !draft.key.trim())
-      return error("Enter a key or use the local engine.");
-    if (draft.provider === "OpenAI" && !/^https:\/\/[^/]+\//.test(draft.url))
-      return error("Enter a complete HTTPS endpoint URL.");
-    save({ ...draft, key: draft.key.trim() });
-    close();
-    notify(
-      draft.provider === "Local"
-        ? "Local engine enabled"
-        : draft.provider + " enabled",
-    );
-  }
+  const saveSettings = close;
   const gameAction = (fn: (g: Game) => void) => () => {
     if (game.current) fn(game.current);
   };
@@ -518,7 +471,46 @@ function App() {
               Number(info?.hour.slice(0, 2)) < 6
             ? Moon
             : Sun;
-  const engine = live ? settings.provider : "Local Engine";
+  const engine = brain.phase === "ready" ? "Neural · Offline" : "Offline";
+  const brainPanel = (
+    <div className="brain" aria-live="polite">
+      <b>{brain.label}</b>
+      {brain.phase === "loading" ? (
+        <>
+          <progress max="1" value={brain.fraction} />
+          <button onClick={() => stop()}>Cancel</button>
+        </>
+      ) : brain.phase === "ready" ? (
+        <>
+          <small>
+            Models loaded locally
+            {brain.persistent === false ? " · Browser may reclaim storage" : ""}
+          </small>
+          {modal === "settings" && (
+            <button
+              disabled={busy}
+              onClick={() => stop("Memory released · Models remain cached")}
+            >
+              Unload models
+            </button>
+          )}
+        </>
+      ) : (
+        <>
+          <button disabled={busy} onClick={() => download()}>
+            Download Offline AI Brain
+          </button>
+          <small>
+            Optional · Up to 2 GB with Qwen on compatible GPUs. Your creations
+            stay on this device.
+          </small>
+          <button disabled={busy} onClick={() => download(false, true)}>
+            Compact CPU download · ~65 MB
+          </button>
+        </>
+      )}
+    </div>
+  );
   const titleControls = (
     <>
       <Round label="Field guide" onClick={() => show("help")}>
@@ -542,8 +534,6 @@ function App() {
       </Round>
     </>
   );
-  const field = (key: keyof Settings, v: string) =>
-    edit({ ...draft, [key]: v });
   const form = modal === "studio";
   return (
     <main>
@@ -573,6 +563,7 @@ function App() {
       />
       {!play ? (
         <section
+          aria-label="Blade overlooking the outer gates"
           className="title-screen"
           style={art ? { backgroundImage: "url(" + art + ")" } : undefined}
         >
@@ -679,6 +670,40 @@ function App() {
                 <b>{info?.velocity} m/s</b>
                 <meter min="0" max="50" value={info?.velocity || 0} />
                 <b>{info?.altitude} m</b>
+                {mode === "mech" && (
+                  <label>
+                    Throttle
+                    <input
+                      type="range"
+                      aria-label="Throttle"
+                      min="0"
+                      max="1"
+                      step=".05"
+                      defaultValue="0"
+                      onChange={(e) =>
+                        (game.current!.throttle = +e.target.value)
+                      }
+                    />
+                  </label>
+                )}
+                {mode === "mech" && oc.hud?.camera === "cockpit" && (
+                  <button onClick={gameAction((g) => (g.chase = !g.chase))}>
+                    Switch view
+                  </button>
+                )}
+                {mode === "mount" && (
+                  <button
+                    onPointerDown={(e) => {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      game.current!.drifting = true;
+                    }}
+                    onLostPointerCapture={() =>
+                      (game.current!.drifting = false)
+                    }
+                  >
+                    Drift
+                  </button>
+                )}
               </div>
               {mode !== "mount" && (
                 <div
@@ -726,7 +751,13 @@ function App() {
           )}
           <div className="hud-left">
             <button className="profile" onClick={() => show("roster")}>
-              <span>{oc.image ? <img src={oc.image} /> : <Crest />}</span>
+              <span className={oc.id === "default" ? "blade-avatar" : ""}>
+                {oc.id === "default" ? null : oc.image ? (
+                  <img src={oc.image} />
+                ) : (
+                  <Crest />
+                )}
+              </span>
               <div>
                 <strong>
                   {oc.name} {info?.shield && <ShieldCheck size={14} />}
@@ -841,7 +872,7 @@ function App() {
             <button
               className="slash"
               title="Slash · E"
-              aria-label="Slash"
+              aria-label={mode === "mech" ? "Fire cannons" : "Slash"}
               onPointerDown={(e) => {
                 e.currentTarget.setPointerCapture(e.pointerId);
                 pad.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -850,10 +881,12 @@ function App() {
                 if (pad.current.id !== e.pointerId) return;
                 const dx = e.clientX - pad.current.x,
                   dy = e.clientY - pad.current.y;
-                game.current!.slash(dx, dy);
+                if (mode === "mech" && Math.hypot(dx, dy) < 24)
+                  game.current!.cast(0);
+                else game.current!.slash(dx, dy);
               }}
             >
-              <Sword />
+              {mode === "mech" ? <Crosshair /> : <Sword />}
             </button>
             <button
               className="jump"
@@ -1044,15 +1077,7 @@ function App() {
                       </details>
                     </>
                   )}
-                  <p className="hint">
-                    {live
-                      ? "Submitting sends this description and attached images to " +
-                        settings.provider +
-                        ". Generated results are saved locally. One repair retry is automatic. Provider charges may apply."
-                      : form
-                        ? "Local mode builds a stylized rig from text and image colors and outlines. For best results, use an isolated subject on a plain background."
-                        : "Runs offline. Attach references to change your form or shape a summoned character."}
-                  </p>
+                  {brainPanel}
                   {err && <p className="error">{err}</p>}
                   <button
                     className="solid"
@@ -1073,70 +1098,7 @@ function App() {
                       Field guide
                     </button>
                   </div>
-                  <div className="tabs">
-                    {["Local", "Gemini", "OpenAI"].map((v) => (
-                      <button
-                        key={v}
-                        className={draft.provider === v ? "on" : ""}
-                        onClick={() =>
-                          edit({
-                            ...draft,
-                            provider: v as Settings["provider"],
-                            key: v === settings.provider ? settings.key : "",
-                            model:
-                              v === settings.provider ? settings.model : "",
-                          })
-                        }
-                      >
-                        {v === "OpenAI" ? "OpenAI compatible" : v}
-                      </button>
-                    ))}
-                  </div>
-                  {draft.provider === "Local" ? (
-                    <p className="hint">
-                      Offline procedural engine. No key, usage limits or API
-                      costs.
-                    </p>
-                  ) : (
-                    <>
-                      <p className="hint">
-                        Your key stays in memory for this session. Prompts and
-                        images go directly to your chosen provider. Use a
-                        trusted endpoint and a limited key.
-                      </p>
-                      {draft.provider === "OpenAI" && (
-                        <label>
-                          Chat completions URL
-                          <input
-                            value={draft.url}
-                            onChange={(e) => field("url", e.target.value)}
-                          />
-                        </label>
-                      )}
-                      <label>
-                        Model
-                        <input
-                          placeholder={
-                            draft.provider === "Gemini"
-                              ? "gemini-3.8-flash"
-                              : "gpt-4o-mini"
-                          }
-                          value={draft.model}
-                          onChange={(e) => field("model", e.target.value)}
-                        />
-                      </label>
-                      <label>
-                        API key
-                        <input
-                          type="password"
-                          autoComplete="off"
-                          placeholder="Paste your key"
-                          value={draft.key}
-                          onChange={(e) => field("key", e.target.value)}
-                        />
-                      </label>
-                    </>
-                  )}
+                  {brainPanel}
                   <div className="wallpaper">
                     <label>
                       Title artwork

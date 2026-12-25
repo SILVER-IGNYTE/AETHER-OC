@@ -1,7 +1,12 @@
 import * as T from "three";
 
 // The RGB layers share a texel grid. The normal map is differentiated from the painted relief.
-export function atlas(size: number, anisotropy: number, pattern: any[][] = []) {
+export function atlas(
+  size: number,
+  anisotropy: number,
+  pattern: any[][] = [],
+  character = false,
+) {
   const sheet = () => {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = size;
@@ -16,7 +21,7 @@ export function atlas(size: number, anisotropy: number, pattern: any[][] = []) {
   paint.fillRect(0, 0, 1024, 1024);
   light.fillStyle = "#000";
   light.fillRect(0, 0, 1024, 1024);
-  if (size === 1024) {
+  if (character || size === 1024) {
     // Top tiles: satin strands and woven fabric. Bottom: iris and alloy.
     for (let i = 0; i < 512; i += 3) {
       paint.strokeStyle = i % 2 ? "#b1b1b1" : "#797979";
@@ -32,6 +37,13 @@ export function atlas(size: number, anisotropy: number, pattern: any[][] = []) {
     for (let i = 0; i < 512; i += 8) {
       paint.fillStyle = "#777";
       paint.fillRect(512, i + 512, 512, 2);
+    }
+    for (let i = 0; i < 1024; i++) {
+      paint.fillStyle =
+        "rgba(255,255,255," + (0.08 + 0.11 * Math.sin(i * 97) ** 2) + ")";
+      paint.fillRect(512, 512 + i / 2, 512, 0.5);
+      paint.fillStyle = i % 3 ? "#949494" : "#737373";
+      paint.fillRect(512 + i / 2, 0, 0.5, 512);
     }
     const iris = paint.createRadialGradient(256, 768, 35, 256, 768, 239);
     iris.addColorStop(0, "#181818");
@@ -74,8 +86,8 @@ export function atlas(size: number, anisotropy: number, pattern: any[][] = []) {
       }
   }
   for (let i = 0; i < 8; i++) {
-    const x = size === 1024 ? 520 + i * 60 : i * 128,
-      y = size === 1024 ? 512 : 0;
+    const x = character || size === 1024 ? 520 + i * 60 : i * 128,
+      y = character || size === 1024 ? 512 : 0;
     light.strokeStyle = "#73dbff";
     light.lineWidth = 2;
     light.beginPath();
