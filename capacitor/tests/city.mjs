@@ -73,6 +73,17 @@ try {
         gl: g.pipe.renderer.getContext().getError(),
       };
     });
+  await imagine("switch to aerial dogfight controls");
+  await page.locator(".dogfight-hud .bank-controls").waitFor();
+  await shot("flight");
+  await imagine("give me a hoverboard and time-slow");
+  await page.locator(".mount-hud").waitFor();
+  assert.equal(await page.evaluate(() => window.sandbox.world.timeScale), 0.3);
+  await page.locator(".ride").tap();
+  await imagine("make everything zero-gravity");
+  await page.locator(".zero-hud").waitFor();
+  assert.equal((await state()).gravity, 0);
+  await imagine("reset");
   const gates = await page.evaluate(() => {
     const l = window.sandbox.land;
     return [0, 1, 2, 3].map((i) => {
@@ -170,6 +181,52 @@ try {
       result.tails >= 21 &&
       result.meshes > 20 &&
       result.gl === 0,
+  );
+  assert.ok(
+    await page.evaluate(() =>
+      window.sandbox.player.body.chains.every((c) => c.bone.isBone),
+    ),
+  );
+  await page.locator(".flight-hud").waitFor();
+  await page.locator(".spells button").first().tap();
+  const effects = await page.evaluate(() => {
+    const g = window.sandbox;
+    const records = [];
+    for (let i = 0; i < 6; i++) {
+      if (i) g.cast(i);
+      const states = new Set([g.combat.stage]);
+      for (let n = 0; n < 340 && g.combat.stage !== "idle"; n++) {
+        g.simulate(1 / 60);
+        if (!states.has(g.combat.stage)) g.pipe.draw(g.world, g.t);
+        states.add(g.combat.stage);
+      }
+      records.push([...states]);
+    }
+    return {
+      records,
+      companion: g.actors.some((a) => a.role === "companion"),
+      atlas: g.pipe.maps.map((a) => a.image.width),
+      metrics: g.player.body.metrics,
+      gl: g.pipe.renderer.getContext().getError(),
+    };
+  });
+  console.log(effects);
+  assert.equal(effects.gl, 0);
+  assert.ok(effects.companion && effects.metrics.radius > 0);
+  assert.deepEqual(effects.atlas, [1024, 1024, 1024, 2048, 2048, 2048]);
+  for (const phases of effects.records)
+    assert.deepEqual(phases, ["wind-up", "active", "impact", "idle"]);
+  await imagine("reset");
+  await page.getByRole("button", { name: "AI OC Summon" }).tap();
+  await page
+    .locator("textarea")
+    .fill("Atlas, a colossal mech with four arms, two legs and a laser");
+  await page.getByText("Summon & Play").tap();
+  await page.locator(".mech-hud .aim-switch").waitFor();
+  assert.equal((await state()).limbs, 6);
+  await shot("mech");
+  assert.ok(
+    await page.evaluate(() => window.sandbox.player.body.metrics.height > 10),
   );
   assert.deepEqual(errors, []);
 } finally {

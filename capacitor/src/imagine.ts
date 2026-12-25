@@ -89,6 +89,15 @@ export type Moves = {
   speed: number;
   dash: number;
 };
+export const layouts = [
+  "classic",
+  "flight",
+  "dogfight",
+  "mech",
+  "mount",
+  "zero",
+] as const;
+export type Layout = (typeof layouts)[number];
 export type Spell = { name: string; kind: number; color: string };
 export type OC = Moves & {
   bindings?: Record<string, string>;
@@ -148,8 +157,10 @@ export type World = typeof defaults;
 export type Rewrite = Partial<
   World &
     Moves & {
+      layout: Layout;
+      bindings: Record<string, string>;
       spawn: string;
-      build: "bike" | "shrine" | "crystals";
+      build: "board" | "bike" | "shrine" | "crystals";
       destination: "north" | "east" | "south" | "west" | "plains" | "city";
       power: number;
       recharge: number;
@@ -250,12 +261,46 @@ function elementOf(t: string) {
           : undefined)
   );
 }
-const spellKinds = ["Bolt", "Nova", "Ward", "Vortex", "Meteor", "Bloom"];
+const spellKinds = [
+  "Channel Beam",
+  "Warp Strike",
+  "Aegis",
+  "Domain",
+  "Orbital Barrage",
+  "Summon",
+];
 export function spells(t: string, el: string) {
   const named = t
     .match(/(?:spells?|abilities|skills)\s*[:=]\s*([^.;\n]+)/i)?.[1]
     .split(/,|\|| and /i);
-  const kinds = [...spellKinds];
+  const kinds = /mech|robot/i.test(t)
+    ? [
+        "Rail Beam",
+        "Vector Blink",
+        "Deflector Ward",
+        "Stasis Field",
+        "Missile Barrage",
+        "Drone Summon",
+      ]
+    : /dragon|wyrm/i.test(t)
+      ? [
+          "Breath Beam",
+          "Talon Strike",
+          "Scale Ward",
+          "Tempest Domain",
+          "Fang Barrage",
+          "Wyrm Summon",
+        ]
+      : /fox|wolf|beast/i.test(t)
+        ? [
+            "Spirit Beam",
+            "Phase Strike",
+            "Spirit Ward",
+            "Moon Domain",
+            "Fang Shards",
+            "Wolf Summon",
+          ]
+        : [...spellKinds];
   if (/beam|laser/i.test(t)) kinds[0] = "Beam";
   if (/shards?|crystal/i.test(t)) kinds[4] = "Shards";
   return kinds.map((suffix, i) => {
@@ -263,11 +308,11 @@ export function spells(t: string, el: string) {
       named?.[i]?.trim() || el[0].toUpperCase() + el.slice(1) + " " + suffix;
     const j = [
       /bolt|arrow|lance|beam|shot/,
-      /nova|blast|wave|burst/,
-      /ward|shield|barrier|guard/,
-      /vortex|tornado|cyclone|whirl/,
-      /meteor|rain|comet|shard/,
-      /heal|bloom|mend|cure/,
+      /warp|strike|blink|nova|blast|wave|burst/,
+      /aegis|ward|shield|barrier|guard/,
+      /domain|field|vortex|tornado|cyclone|whirl/,
+      /orbital|barrage|meteor|rain|comet|shard/,
+      /summon|drone|heal|bloom|mend|cure/,
     ].findIndex((r) => r.test(name.toLowerCase()));
     return {
       name: name.slice(0, 30),
@@ -279,6 +324,25 @@ export function spells(t: string, el: string) {
 export function parse(text: string): Rewrite {
   const t = numberWords(text.toLowerCase().replaceAll("–", "-"));
   const p: Rewrite = movement(t.replace(/hover[ -]?bike/g, "bike"));
+  if (/dogfight|aerial combat|jet controls/.test(t)) {
+    p.layout = "dogfight";
+    p.fly = true;
+  } else if (/sniper|mech controls|aim mode/.test(t)) p.layout = "mech";
+  else if (/flight controls|speedster|aerial controls/.test(t)) {
+    p.layout = "flight";
+    p.fly = true;
+  } else if (/classic controls|normal controls|ground controls/.test(t))
+    p.layout = "classic";
+  if (/hover[ -]?board/.test(t)) {
+    p.build = "board";
+    p.layout = "mount";
+    delete p.hover;
+  }
+  for (const m of t.matchAll(
+    /(?:swipe|flick) (left|right|up|down) (?:(?:to|for|cast|use) )*(blink|dash|jump|fly|flight|spell\s*[1-6])/g,
+  )) {
+    (p.bindings ??= {})[m[1]] = m[2].replace(/\s/g, "");
+  }
   if (/hover[ -]?bike|motorbike|motorcycle/.test(t)) p.build = "bike";
   if (/shrine|floating island|sky island/.test(t)) p.build = "shrine";
   if (/crystal(?:line)? (forest|grove)|forest of crystals/.test(t))
@@ -377,7 +441,7 @@ export function parse(text: string): Rewrite {
   if (p.weather === "Zero Gravity") p.gravity = 0;
   const dilation =
     multiplier(t, "time dilation|time scale|time speed|game speed") ??
-    (/slow.mo|slow time|slow down time/.test(t)
+    (/time.slow|slow.mo|slow time|slow down time/.test(t)
       ? 0.3
       : /normal time/.test(t)
         ? 1
@@ -484,7 +548,8 @@ export function sanitize(raw: any, oc = false) {
     biome: biomes,
     element: Object.keys(elements),
     plan: plans,
-    build: ["bike", "shrine", "crystals"],
+    layout: layouts,
+    build: ["board", "bike", "shrine", "crystals"],
     destination: ["city", "north", "south", "east", "west", "plains"],
     spawn: ["boss", "rival", "companion"],
     hazard: ["", "fire", "spikes"],
@@ -510,16 +575,16 @@ export function sanitize(raw: any, oc = false) {
       color: s.color,
       kind: s.kind,
     }));
+  if (raw.bindings && typeof raw.bindings === "object")
+    out.bindings = Object.fromEntries(
+      Object.entries(raw.bindings).filter(
+        ([k, v]) =>
+          /^(up|down|left|right)$/.test(k) &&
+          typeof v === "string" &&
+          /^(blink|dash|jump|fly|flight|spell[1-6])$/.test(v),
+      ),
+    );
   if (oc) {
-    if (raw.bindings && typeof raw.bindings === "object")
-      out.bindings = Object.fromEntries(
-        Object.entries(raw.bindings).filter(
-          ([k, v]) =>
-            /^(up|down|left|right)$/.test(k) &&
-            typeof v === "string" &&
-            /^(blink|dash|jump|fly|flight|spell[1-6])$/.test(v),
-        ),
-      );
     if (typeof raw.name === "string" && raw.name.trim())
       out.name = raw.name.trim().slice(0, 32);
     if (
@@ -579,13 +644,13 @@ export async function compile(
         weathers +
         "; biome options " +
         biomes +
-        "; optional build (bike|shrine|crystals), destination (city|north|south|east|west|plains), power and recharge (spell damage and cooldown multipliers), reset, heal, dismiss (boolean), spawn (boss|companion|rival), count, hazard (spikes|fire), sky,sun,aura colors #rrggbb, optional rig for new actor or player: " +
+        "; optional layout (classic|flight|dogfight|mech|zero), bindings, build (board|bike|shrine|crystals), destination (city|north|south|east|west|plains), power and recharge (spell damage and cooldown multipliers), reset, heal, dismiss (boolean), spawn (boss|companion|rival), count, hazard (spikes|fire), sky,sun,aura colors #rrggbb, optional rig for new actor or player: " +
         rig) +
     " Also supports movement " +
     JSON.stringify(moves) +
     " and element (" +
     Object.keys(elements) +
-    "), spells (exactly 6 objects {name,color:#rrggbb,kind:0 bolt/1 shockwave/2 shield/3 vortex/4 meteor/5 heal}). References: " +
+    "), spells (exactly 6 objects {name,color:#rrggbb,kind:0 channel beam/1 warp strike/2 shield/3 domain/4 orbital barrage/5 summon or heal}). References: " +
     images
       .map((v, i) => (v ? ["front", "side", "back", "detail"][i] : ""))
       .filter(Boolean)
@@ -928,7 +993,7 @@ export async function summon(
     image: images.find(Boolean),
     element: el,
     palette,
-    spells: spells(text, el),
+    spells: spells((extra.plan || tr.plan) + " " + text, el),
     width: front
       ? clamp(aspect / (tr.plan === "humanoid" ? 0.5 : 1.2), 0.64, 1.65)
       : 1,

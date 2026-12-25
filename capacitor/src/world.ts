@@ -119,7 +119,9 @@ export class Landscape {
   }
   bike(x: number, z: number, y: number) {
     return this.builds.find(
-      (a) => a.kind === "bike" && Math.hypot(x - a.x, z - a.z, y - a.y) < 5,
+      (a) =>
+        (a.kind === "bike" || a.kind === "board") &&
+        Math.hypot(x - a.x, z - a.z, y - a.y) < 5,
     );
   }
   animate(t: number) {
@@ -133,10 +135,14 @@ export class Landscape {
       if (Math.abs(x - a.x) < 12 && Math.abs(z - a.z) < 12)
         for (const v of a.solids) visit(v);
   }
-  collide(p: { x: number; y: number; z: number }, radius: number) {
+  collide(
+    p: { x: number; y: number; z: number },
+    radius: number,
+    height = 1.55,
+  ) {
     let hit = false;
     this.forNearby(p.x, p.z, (v) => {
-      if (p.y >= v.top - 0.14 || p.y + 1.55 < v.bottom) return;
+      if (p.y >= v.top - 0.14 || p.y + height < v.bottom) return;
       const dx = p.x - v.x,
         dz = p.z - v.z;
       const rx = v.w / 2 + radius - Math.abs(dx),

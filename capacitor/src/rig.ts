@@ -5,12 +5,23 @@ type V = [number, number, number];
 const white = "#fff9ed",
   skin = "#ffdaba";
 export class Rig extends T.Group {
-  torso = new T.Group();
-  limbs: { bone: T.Group; knee: T.Group; phase: number; arm: boolean }[] = [];
-  wings: T.Group[] = [];
-  chains: { bone: T.Group; v: number; rest: number; hair: boolean }[] = [];
-  eyes = new T.Group();
+  torso = new T.Bone();
+  limbs: { bone: T.Bone; knee: T.Bone; phase: number; arm: boolean }[] = [];
+  wings: T.Bone[] = [];
+  chains: { bone: T.Bone; v: number; rest: number; hair: boolean }[] = [];
+  eyes = new T.Bone();
   orbitals: T.Mesh[] = [];
+  metrics: {
+    height: number;
+    radius: number;
+    clearance: number;
+    hover: number;
+    distance: number;
+    focus: number;
+    stride: number;
+    span: number;
+  };
+  wingVelocity: number[] = [];
   phase = 0;
   constructor(
     public oc: OC,
@@ -121,6 +132,8 @@ export class Rig extends T.Group {
           accent,
           [side * 0.086, 0.65, -0.21],
           [0.048, 0.055, 0.019],
+          undefined,
+          1.23,
         );
         eye.shape(
           "orb",
@@ -232,7 +245,7 @@ export class Rig extends T.Group {
           );
         }
         for (let i = -3; i <= 3; i++) {
-          const lock = new T.Group(),
+          const lock = new T.Bone(),
             l = new Batch();
           lock.position.set(i * 0.046, 0.831, 0.152);
           this.torso.add(lock);
@@ -255,7 +268,7 @@ export class Rig extends T.Group {
       }
       for (const d of [-1, 1]) {
         const cloth = new Batch(),
-          cape = new T.Group();
+          cape = new T.Bone();
         cape.position.set(0.12 * d, 0.365, 0.106);
         this.torso.add(cape);
         const pts: V[] = [
@@ -476,8 +489,8 @@ export class Rig extends T.Group {
       const arm = i >= o.legs,
         j = arm ? i - o.legs : i,
         d = j % 2 ? 1 : -1;
-      const pivot = new T.Group(),
-        knee = new T.Group(),
+      const pivot = new T.Bone(),
+        knee = new T.Bone(),
         upper = new Batch(),
         lower = new Batch();
       const z =
@@ -533,7 +546,7 @@ export class Rig extends T.Group {
         0.52,
       );
       if (o.blade && arm && j === 1) {
-        const blade = new T.Group(),
+        const blade = new T.Bone(),
           s = new Batch();
         blade.position.set(0.041, -l, 0);
         blade.rotation.set(-1.09, 0, 0.35);
@@ -604,7 +617,7 @@ export class Rig extends T.Group {
       });
     }
     for (let i = 0; i < o.wings; i++) {
-      const wing = new T.Group(),
+      const wing = new T.Bone(),
         d = i % 2 ? 1 : -1,
         w = new Batch();
       wing.position.set(d * 0.115, 0.336, 0.107);
@@ -643,7 +656,7 @@ export class Rig extends T.Group {
       const spread = (j - (o.tails - 1) / 2) * Math.min(0.52, 2.91 / o.tails);
       const count = snake ? 15 : 7;
       for (let k = 0; k < count; k++) {
-        const joint = new T.Group(),
+        const joint = new T.Bone(),
           s = new Batch();
         joint.position.set(0, 0, k === 0 ? (human ? 0.149 : 0.56) : 0.276);
         joint.rotation.x = -0.19 * Math.cos(k * 0.65);
@@ -669,6 +682,49 @@ export class Rig extends T.Group {
         });
       }
     }
+    this.updateMatrixWorld(true);
+    const box = new T.Box3().setFromObject(this, true);
+    const extent = box.getSize(new T.Vector3());
+    const feet = this.limbs.filter((l) => !l.arm);
+    const footY = feet.length
+      ? Math.min(
+          ...feet.map((l) => new T.Box3().setFromObject(l.knee, true).min.y),
+        )
+      : box.min.y;
+    const clearance = -footY + 0.015 * o.scale;
+    const height = Math.max(o.scale * 0.6, box.max.y + clearance);
+    const torsoBox = new T.Box3();
+    for (const child of this.torso.children)
+      if (child instanceof T.Mesh) torsoBox.expandByObject(child, true);
+    const core = torsoBox.getSize(new T.Vector3());
+    const radius = Math.max(
+      0.22 * o.scale,
+      Math.min(
+        0.82 * o.scale * Math.max(o.width, o.depth),
+        Math.max(core.x, core.z) * 0.45,
+      ),
+    );
+    this.metrics = {
+      height,
+      radius,
+      clearance,
+      hover: o.hover ? Math.max(0.12, height * 0.31) : 0,
+      distance: Math.max(
+        height * 2.61,
+        extent.z * 1.35 + height,
+        extent.x * 1.06,
+      ),
+      focus: height * 0.81,
+      stride: Math.min(
+        3.7,
+        Math.max(
+          0.3,
+          Math.sqrt(height * 0.5) * (mech ? 0.82 : dragon ? 1.14 : 1),
+        ),
+      ),
+      span: extent.x,
+    };
+    this.wingVelocity = this.wings.map(() => 0);
   }
   animate(
     t: number,
@@ -708,6 +764,7 @@ export class Rig extends T.Group {
     }
     for (const { bone, knee, phase, arm } of this.limbs) {
       const step = this.phase + phase;
+      bone.rotation.z = Math.sign(bone.position.x) * (arm ? 0.187 : 0.068);
       bone.rotation.x =
         Math.sin(step) * running * 0.69 +
         (arm ? strike * 1.47 : 0) +
@@ -716,11 +773,15 @@ export class Rig extends T.Group {
         (arm ? 0.31 : -0.06) +
         (arm ? 0.42 : -0.79) * Math.max(0, Math.cos(step)) * running;
     }
-    this.wings.forEach(
-      (w, i) =>
-        (w.rotation.y =
-          (i % 2 ? 1 : -1) * (0.4 + Math.sin(t * (air ? 7 : 2.5)) * 0.37)),
-    );
+    this.wings.forEach((w, i) => {
+      const target =
+        (i % 2 ? 1 : -1) *
+        (0.42 + Math.sin(t * (air ? 7 : 2.5) - i * 0.12) * 0.44);
+      this.wingVelocity[i] =
+        (this.wingVelocity[i] + (target - w.rotation.y) * 118 * dt) *
+        Math.exp(-dt * 10);
+      w.rotation.y += this.wingVelocity[i] * dt;
+    });
     this.chains.forEach((j, i) => {
       const target =
         j.rest + Math.sin(t * 3 - i * 0.44) * (j.hair ? 0.073 : 0.143);

@@ -1,3 +1,5 @@
+import { Combat } from "./combat";
+import type { Layout } from "./imagine";
 import * as T from "three";
 import { Pipeline, particles, rgb } from "./shaders";
 import { remove } from "./geometry";
@@ -59,7 +61,11 @@ class Actor {
     this.hurt = Math.max(0, this.hurt - dt);
     this.timer -= dt;
     this.shield -= dt;
-    this.body.position.set(this.x - land.ox, this.y, this.z - land.oz);
+    this.body.position.set(
+      this.x - land.ox,
+      this.y + this.body.metrics.clearance,
+      this.z - land.oz,
+    );
     this.body.rotation.y = this.yaw;
     this.body.visible =
       this.hurt < 0.22 || Math.floor(this.hurt * 15) % 2 === 0;
@@ -73,7 +79,7 @@ class Actor {
     this.shadow.position.set(this.x - land.ox, floor + 0.064, this.z - land.oz);
     const dir = this.pipe.u.sunDir.value,
       length = this.oc.scale * (1.5 - dir.y);
-    this.shadow.scale.set(0.4 * this.oc.scale, length, 1);
+    this.shadow.scale.set(this.body.metrics.radius, length, 1);
     this.shadow.rotation.order = "YXZ";
     this.shadow.rotation.y = Math.atan2(dir.x, dir.z);
     this.shadow.position.x -= length * 0.5 * dir.x;
@@ -95,6 +101,12 @@ type Effect = {
   z: number;
 };
 export type Status = {
+  layout: Layout;
+  altitude: number;
+  velocity: number;
+  aiming: boolean;
+  stage: string;
+  slot: number;
   bike: string;
   hp: number;
   hour: string;
@@ -131,6 +143,44 @@ export class Game {
   photo = false;
   lift = 0;
   fps = 60;
+  combat: Combat;
+  manual?: Layout;
+  aiming = false;
+  roll = 0;
+  bank = 0;
+  velocity = 0;
+  boosting = false;
+  boostTime = 0;
+  get layout(): Layout {
+    const o = this.player.oc;
+    if (!this.world.gravity) return "zero";
+    if (this.land.mounted) return "mount";
+    if (this.manual && this.manual !== "mount") return this.manual;
+    if (o.plan === "mech") return "mech";
+    if (o.plan === "dragon" || o.plan === "serpent") return "dogfight";
+    if (o.speed >= 2 || o.fly || o.hover || o.blink) return "flight";
+    return "classic";
+  }
+  beginBoost() {
+    if (this.dash > 0) return;
+    this.boostTime = 0;
+    this.boosting = true;
+  }
+  endBoost() {
+    if (!this.boosting) return;
+    this.boosting = false;
+    if (this.boostTime < 0.19) {
+      this.burst();
+      return;
+    }
+    this.fx(this.player, 1, elements[this.player.oc.element], 0.54);
+    this.sound(1);
+    this.dash = 0.68;
+    this.damage(
+      (a) => distance(a, this.player) < 5 * this.player.body.metrics.stride,
+      29,
+    );
+  }
   power = 1;
   recharge = 1;
   audio?: AudioContext;
@@ -164,6 +214,7 @@ export class Game {
     const l = this.land,
       p = this.player;
     if (l.mounted) {
+      this.manual = undefined;
       l.mounted = undefined;
       return;
     }
@@ -214,6 +265,7 @@ export class Game {
     this.pipe.scene.add(this.weather, this.aura);
     this.land = new Landscape(this.pipe, this.world);
     this.land.update(0, 0);
+    this.combat = new Combat(this);
     this.base = oc;
     this.player = new Actor(oc, "player", this.pipe);
     this.player.y = this.cameraY = this.land.ground(0, 0);
@@ -229,6 +281,9 @@ export class Game {
     this.keys.clear();
     this.stick = [0, 0];
     this.lift = 0;
+    this.boosting = false;
+    this.bank = 0;
+    this.combat.held = false;
   };
   key = (e: KeyboardEvent) => {
     if (this.paused || this.photo || e.ctrlKey || e.metaKey) return;
@@ -246,7 +301,13 @@ export class Game {
   };
   release = (e: KeyboardEvent) => this.keys.delete(e.code);
   equip(oc: OC, permanent = true) {
-    if (permanent) this.base = oc;
+    if (permanent) {
+      this.base = oc;
+      this.manual = undefined;
+      this.land.mounted = undefined;
+      this.aiming = false;
+    }
+    this.combat.clear();
     const p = this.player;
     p.dispose();
     this.player = Object.assign(new Actor(oc, "player", this.pipe), {
@@ -254,6 +315,7 @@ export class Game {
       z: p.z,
       y: p.y,
       yaw: p.yaw,
+      air: !permanent && p.air && (oc.fly || oc.hover),
       hp: p.hp,
     });
     this.cool.fill(0);
@@ -289,6 +351,12 @@ export class Game {
       this.zoom = 1;
       this.player.y = this.cameraY = this.land.ground(0, 0);
     }
+    if (d.layout && d.layout !== "mount") {
+      this.land.mounted = undefined;
+      this.manual = d.layout;
+      this.aiming = d.layout === "mech";
+    }
+    if (d.destination) this.combat.clear();
     if (d.dismiss || d.reset) {
       this.actors.forEach((a) => a.dispose());
       this.actors = [];
@@ -331,8 +399,14 @@ export class Game {
       this.cameraY = this.player.y;
     }
     if (d.build) {
-      const target = this.aim(d.build === "bike" ? 3.5 : 10);
+      const target = this.aim(
+        d.build === "bike" || d.build === "board" ? 3.5 : 10,
+      );
       this.land.create(d.build, target.x, target.y, target.z);
+      if (d.build === "board") {
+        this.land.mounted = this.land.builds.at(-1);
+        this.player.air = false;
+      }
       this.fx(target, 1, "#55ddff", 0.65);
     }
     if (d.spawn) {
@@ -370,11 +444,22 @@ export class Game {
       "spells",
     ] as const)
       if (d[k] !== undefined) Object.assign(patch, { [k]: d[k] });
+    if (d.bindings)
+      patch.bindings = { ...this.player.oc.bindings, ...d.bindings };
     if (d.element && !d.spells) patch.spells = spells("", d.element);
     if (d.rig && !d.spawn) Object.assign(patch, d.rig);
     if (reference && !d.spawn) Object.assign(patch, reference);
     if (Object.keys(patch).length)
       this.equip({ ...this.player.oc, ...patch }, false);
+    if (d.layout === "dogfight") {
+      this.player.air = true;
+      this.player.y = Math.max(
+        this.player.y,
+        this.land.ground(this.player.x, this.player.z) + 3,
+      );
+      this.pitch = 0;
+    }
+    if (d.layout === "classic") this.player.air = false;
     if (d.element || (d.rig && !d.spawn))
       this.fx(this.player, 5, this.world.aura || "#ffdf81", 0.45, 0.7);
     this.notify(
@@ -398,7 +483,7 @@ export class Game {
       return;
     }
     if (p.jumps < p.oc.jumps) {
-      p.vy = 7.5 * stride(p.oc.scale);
+      p.vy = 7.5 * p.body.metrics.stride;
       p.jumps++;
     }
   }
@@ -496,67 +581,35 @@ export class Game {
     }
   }
   cast(i: number) {
-    const p = this.player,
-      s = p.oc.spells[i],
-      k = s?.kind ?? 6,
-      color = s?.color || "#e4fcff";
-    if ((i < 6 && this.cool[i] > 0) || (i === 6 && p.strike > 0.32)) return;
-    this.sound(k);
     if (i < 6) {
-      this.cool[i] = [1, 3, 8, 4, 5, 9][k] * this.recharge;
-      this.notify(s.name);
+      this.combat.start(i);
+      return;
     }
+    const p = this.player;
+    if (p.strike > 0.32) return;
+    this.sound(6);
     p.yaw = this.yaw;
     p.strike = 1;
-    const scale = stride(p.oc.scale);
-    const target = {
-      x: p.x - Math.sin(p.yaw) * 6 * scale,
-      y: p.y,
-      z: p.z - Math.cos(p.yaw) * 6 * scale,
-    };
-    this.fx(
-      k === 4 ? target : p,
-      /beam|laser/i.test(s?.name || "")
-        ? 10
-        : /shard/i.test(s?.name || "")
-          ? 11
-          : k,
-      color,
-      [0.59, 0.73, 1.9, 1.5, 1.28, 1.14, 0.34][k],
-      scale,
+    this.fx(p, 6, "#e4fcff", 0.34, p.body.metrics.stride);
+    this.damage(
+      (a) =>
+        distance(a, p) < 3.6 * p.body.metrics.stride &&
+        Math.abs(p.y - a.y) < p.body.metrics.height * 2,
+      23,
+      true,
     );
-    if (k === 2) {
-      p.shield = 5;
-      return;
-    }
-    if (k === 5) {
-      p.hp = Math.min(100, p.hp + 42);
-      return;
-    }
-    const reach = (a: { x: number; z: number; y: number }) => {
-      const x = (a.x - p.x) / scale,
-        z = (a.z - p.z) / scale,
-        f = -x * Math.sin(p.yaw) - z * Math.cos(p.yaw);
-      if (Math.abs(p.y - a.y) > 6 * scale) return false;
-      return k === 0
-        ? f >= 0 &&
-            f < 17 &&
-            Math.abs(x * Math.cos(p.yaw) - z * Math.sin(p.yaw)) < 2
-        : k === 4
-          ? distance(a, target) < 5 * scale
-          : distance(a, p) < (k === 6 ? 3.6 : k === 3 ? 5 : 8) * scale;
-    };
+  }
+  damage(
+    reach: (a: { x: number; y: number; z: number }) => boolean,
+    value: number,
+    melee = false,
+  ) {
+    const p = this.player;
     for (const a of this.actors)
-      if (a.role !== "companion" && reach(a)) {
-        this.hit(a, [34, 46, 0, 51, 80, 0, 23][k] * this.power);
-        if (k === 3) {
-          a.x = (a.x + p.x) / 2;
-          a.z = (a.z + p.z) / 2;
-        }
-      }
+      if (a.role !== "companion" && reach(a)) this.hit(a, value * this.power);
     this.land.props = this.land.props.filter((o) => {
       if (!reach(o)) return true;
-      o.hp -= k === 6 ? 1 : 2;
+      o.hp -= melee ? 1 : 2;
       if (o.hp <= 0) {
         this.fx(o, 5, "#ffe290", 0.6);
         this.land.destroyed.add(o.key);
@@ -575,6 +628,15 @@ export class Game {
       l = this.land,
       keys = this.keys;
     this.t += dt;
+    this.combat.update(dt);
+    const aerial = this.layout === "dogfight" && p.air;
+    this.roll += (this.bank * 0.7 - this.roll) * Math.min(1, dt * 7);
+    if (aerial) this.yaw -= this.roll * dt * 1.55;
+    if (this.boosting) {
+      this.boostTime += dt;
+      if (this.boostTime > 3) this.endBoost();
+    }
+    const streak = this.boosting && this.boostTime > 0.18;
     w.hour = (w.hour + dt * 0.014) % 24;
     this.dash -= dt;
     this.cool = this.cool.map((v) => Math.max(0, v - dt));
@@ -586,12 +648,16 @@ export class Game {
     const sx = Math.sin(this.yaw),
       cz = Math.cos(this.yaw);
     const speed =
-      (dt * p.oc.speed * (l.mounted ? 23 : 6.45) * stride(p.oc.scale)) /
+      (dt * p.oc.speed * (l.mounted ? 23 : 6.45) * p.body.metrics.stride) /
       Math.max(1, len);
-    const boost =
-      this.dash > 0.52 && !this.blinkBurst ? dt * 35 * p.oc.dash : 0;
+    const boost = streak
+      ? dt * (this.layout === "mech" ? 17 : 37) * Math.sqrt(p.oc.dash)
+      : this.dash > 0.52 && !this.blinkBurst
+        ? dt * 35 * p.oc.dash
+        : 0;
     const dx = (ix * cz + iz * sx) * speed - boost * sx,
       dz = (iz * cz - ix * sx) * speed - boost * cz;
+    this.velocity = Math.hypot(dx, dz) / dt;
     p.x += dx;
     p.z += dz;
     if (len > 0.02 && p.strike <= 0) {
@@ -602,20 +668,22 @@ export class Game {
       l.rebase(Math.round(p.x / 96) * 96, Math.round(p.z / 96) * 96);
     l.update(p.x, p.z);
     let wall =
-      l.collide(p, Math.min(1.4, p.oc.scale * 0.3)) && p.oc.wall && !!run;
+      l.collide(p, p.body.metrics.radius, p.body.metrics.height) &&
+      p.oc.wall &&
+      !!run;
     if (boost > 0 && this.t % 0.04 < dt)
       this.fx(p, 12, elements[p.oc.element], 0.36);
 
     for (const o of l.props) {
       const dist = distance(o, p);
       if (
-        dist < o.r + 0.33 * p.oc.scale &&
+        dist < o.r + p.body.metrics.radius &&
         Math.abs(p.y - o.y) < (o.type === "wall" ? 5 : 1.65)
       ) {
         if (o.type === "hazard") {
           if (p.hurt <= 0) this.hit(p, 12);
         } else if (o.type === "wall") {
-          const overlap = o.r + 0.33 * p.oc.scale - dist;
+          const overlap = o.r + p.body.metrics.radius - dist;
           p.x += (overlap * (p.x - o.x)) / (dist || 1);
           p.z += (overlap * (p.z - o.z)) / (dist || 1);
           wall = p.oc.wall && !!run;
@@ -648,14 +716,18 @@ export class Game {
     }
     const floor =
       l.surface(p.x, p.y, p.z) +
-      (p.oc.hover ? 0.55 + 0.14 * Math.sin(this.t * 2) : 0);
+      (p.oc.hover
+        ? p.body.metrics.hover * (1 + 0.14 * Math.sin(this.t * 2))
+        : 0);
     if (p.air || !w.gravity) {
       const lift =
         this.lift + Number(keys.has("Space")) - Number(keys.has("KeyC"));
-      p.vy = lift * 6 * stride(p.oc.scale);
+      p.vy =
+        lift * 6 * p.body.metrics.stride -
+        (aerial ? Math.sin(this.pitch) * this.velocity : 0);
     } else if (wall) p.vy = 5.3;
     else p.vy -= 20 * dt * w.gravity;
-    p.y = Math.min(130, p.y + dt * p.vy);
+    p.y += dt * p.vy;
     if ((p.y <= floor + 0.024 && p.vy <= 0) || p.y < floor) {
       p.y = floor;
       p.vy = 0;
@@ -663,6 +735,8 @@ export class Game {
     }
     if (w.biome === "Volcanic" && floor < 0 && p.hurt <= 0) this.hit(p, 9);
     p.update(l, this.t, dt, l.mounted ? 0 : run);
+    p.body.rotation.z = this.roll;
+    this.combat.pose();
     if (l.mounted) {
       const bike = l.mounted;
       bike.x = p.x;
@@ -671,8 +745,16 @@ export class Game {
       bike.rotation.y = p.yaw;
       p.body.position.y += 0.37 + Math.sin(this.t * 2.3) * 0.1;
       for (const limb of p.body.limbs) {
-        limb.bone.rotation.x = limb.arm ? 1 : 1.23;
-        limb.knee.rotation.x = limb.arm ? 0.42 : -1.48;
+        limb.bone.rotation.x =
+          bike.kind === "board"
+            ? limb.arm
+              ? 0.22
+              : 0.55
+            : limb.arm
+              ? 1
+              : 1.23;
+        limb.knee.rotation.x =
+          bike.kind === "board" ? -0.52 : limb.arm ? 0.42 : -1.48;
       }
     }
     for (const a of l.builds) {
@@ -683,6 +765,8 @@ export class Game {
         this.cool = this.cool.map((c) => Math.max(0, c - dt * 2));
     }
     for (const a of this.actors) {
+      const trapped = this.combat.distortion(a),
+        localDt = trapped ? dt * 0.16 : dt;
       const ally = a.role === "companion";
       let target = p,
         dist = ally ? 17 : distance(p, a);
@@ -701,7 +785,7 @@ export class Game {
       a.yaw = Math.atan2(a.x - target.x, a.z - target.z);
       const walk = r > attackRange && r < 50;
       if (walk) {
-        const d = dt * (follow ? 7.9 : 2.4) * a.oc.speed;
+        const d = localDt * (follow ? 7.9 : 2.4) * a.oc.speed;
         a.x -= Math.sin(a.yaw) * d;
         a.z -= Math.cos(a.yaw) * d;
       } else if (
@@ -715,16 +799,19 @@ export class Game {
         this.fx(a, 6, ally ? "#66ffda" : "#ff6160", 0.43);
         this.hit(target, ally ? 19 : a.role === "boss" ? 18 : 8);
       }
-      l.collide(a, 0.42);
-      a.y = l.surface(a.x, a.y, a.z) + (a.oc.hover ? 0.62 : 0);
+      l.collide(a, a.body.metrics.radius, a.body.metrics.height);
+      a.y =
+        l.surface(a.x, a.y, a.z) +
+        a.body.metrics.hover +
+        (trapped ? 1.4 + 0.42 * Math.sin(this.t * 3) : 0);
       if (a.oc.fly) a.y = Math.max(a.y, target.y);
       const gap = distance(p, a),
-        min = Math.min(3, 0.46 * (p.oc.scale + a.oc.scale));
+        min = p.body.metrics.radius + a.body.metrics.radius;
       if (gap < min && gap > 0.001 && Math.abs(a.y - p.y) < 2) {
         a.x += ((a.x - p.x) * (min - gap)) / gap;
         a.z += ((a.z - p.z) * (min - gap)) / gap;
       }
-      a.update(l, this.t, dt, walk ? 1 : 0);
+      a.update(l, this.t, localDt, walk ? 1 : 0);
     }
     this.actors = this.actors.filter((a) => {
       if (a.hp > 0) return true;
@@ -779,12 +866,33 @@ export class Game {
       scale = p.oc.scale,
       cam = this.pipe.camera;
     this.cameraY += (p.y - this.cameraY) * Math.min(1, dt * 14);
-    const r = (p.oc.plan === "humanoid" ? 5.34 : 6.72) * scale * this.zoom;
+    const metrics = p.body.metrics;
+    const lens = this.photo
+      ? 59
+      : this.aiming
+        ? 31
+        : this.layout === "dogfight"
+          ? 71
+          : this.layout === "mount"
+            ? 68
+            : 59;
+    cam.fov +=
+      (lens + this.combat.impulse + (this.boosting ? 10 : 0) - cam.fov) *
+      Math.min(1, dt * 11);
+    cam.updateProjectionMatrix();
+    const r =
+      Math.max(metrics.distance, (metrics.span * 1.1) / cam.aspect) *
+      this.zoom *
+      (this.aiming && !this.photo ? 0.81 : 1);
     const target = new T.Vector3(
       p.x - this.land.ox,
-      this.cameraY + scale * 1.66,
+      this.cameraY + metrics.focus + (this.land.mounted ? 0.35 : 0),
       p.z - this.land.oz,
     );
+    if (this.aiming && !this.photo) {
+      target.x += 0.51 * scale * Math.cos(this.yaw);
+      target.z -= 0.51 * scale * Math.sin(this.yaw);
+    }
     cam.position.set(
       target.x + Math.sin(this.yaw) * Math.cos(this.pitch) * r,
       target.y + Math.sin(this.pitch) * r,
@@ -798,6 +906,10 @@ export class Game {
       cam.position.y,
     );
     cam.lookAt(target);
+    if (!this.photo) {
+      cam.rotateZ(this.roll * 0.44);
+      cam.position.y += this.combat.shake * Math.sin(this.t * 109);
+    }
     this.frames++;
     this.period += Math.min(seconds, 1);
     if (this.period > 1.5) {
@@ -837,6 +949,12 @@ export class Game {
         .filter((v) => v.role !== "companion" && distance(p, v) < 60)
         .sort((a, b) => distance(p, a) - distance(p, b))[0];
       this.status({
+        layout: this.layout,
+        aiming: this.aiming,
+        altitude: Math.round(p.y),
+        velocity: Math.round(this.velocity),
+        stage: this.combat.stage,
+        slot: this.combat.slot,
         bike: this.land.mounted
           ? "Dismount"
           : this.land.bike(p.x, p.z, p.y)
@@ -885,6 +1003,10 @@ export class Game {
     });
     this.audio?.close();
     this.land.city.textures.forEach((t) => t.dispose());
+    pipe.maps.forEach((m) => m.dispose());
+    pipe.bloom.dispose();
+    pipe.extract.geometry.dispose();
+    pipe.extract.material.dispose();
     pipe.buffer.dispose();
     pipe.cloudTexture.dispose();
     pipe.final.geometry.dispose();

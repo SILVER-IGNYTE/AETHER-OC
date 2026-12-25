@@ -7,7 +7,7 @@ function color(c: string) {
 }
 const prim = {
   box: new T.BoxGeometry(),
-  orb: new T.SphereGeometry(0.5, 12, 9),
+  orb: new T.SphereGeometry(0.5, 10, 7),
   rock: new T.DodecahedronGeometry(0.55, 0),
   leaf: new T.IcosahedronGeometry(0.56, 0),
   gem: new T.OctahedronGeometry(0.5),
@@ -23,6 +23,7 @@ const m = new T.Matrix4(),
 type V = [number, number, number];
 type C = string | T.Color;
 export class Batch {
+  detail: number[] = [];
   p: number[] = [];
   n: number[] = [];
   c: number[] = [];
@@ -43,6 +44,7 @@ export class Batch {
     this.n.push(nx, ny, nz);
     this.c.push(col.r, col.g, col.b);
     this.s.push(s);
+    this.detail.push(0, 0, 0);
   }
   shape(
     k: keyof typeof prim | T.BufferGeometry,
@@ -67,6 +69,13 @@ export class Batch {
       const { x, y, z } = vec;
       vec.fromBufferAttribute(n, i).applyMatrix3(nm).normalize();
       this.point(x, y, z, vec.x, vec.y, vec.z, c, s);
+      if (g.attributes.uv && s >= 0 && s < 1.5) {
+        const index = this.detail.length - 3;
+        this.detail[index] = g.attributes.uv.getX(i);
+        this.detail[index + 1] = g.attributes.uv.getY(i);
+        this.detail[index + 2] =
+          s === 1.23 ? 3 : k instanceof T.TubeGeometry ? 1 : s >= 0.5 ? 4 : 2;
+      }
     }
     for (let i = 0; i < (g.index?.count || v.count); i++)
       this.idx.push(offset + (g.index ? g.index.getX(i) : i));
@@ -83,10 +92,10 @@ export class Batch {
   }
   strand(c: C, points: V[], width: number, depth = 1, s = 0.45) {
     const path = new T.CatmullRomCurve3(points.map((v) => new T.Vector3(...v)));
-    const g = new T.TubeGeometry(path, 10, width, 6, false);
+    const g = new T.TubeGeometry(path, 7, width, 5, false);
     const a = g.attributes.position;
     for (let i = 0; i < a.count; i++) {
-      const t = Math.floor(i / 7) / 10,
+      const t = Math.floor(i / 6) / 7,
         p = path.getPointAt(t);
       vec
         .fromBufferAttribute(a, i)
@@ -101,6 +110,7 @@ export class Batch {
   mesh(mat: T.Material) {
     const geo = new T.BufferGeometry();
     for (const [k, a] of Object.entries({
+      detail: this.detail,
       position: this.p,
       normal: this.n,
       tint: this.c,

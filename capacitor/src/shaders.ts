@@ -1,3 +1,4 @@
+import { atlas } from "./atlas";
 import * as T from "three";
 import { clamp, type World } from "./imagine";
 const shared = `
@@ -38,14 +39,14 @@ vec3 sky(vec3 d){
 `;
 const sceneVS = `
 attribute vec3 tint;
-attribute float shine;
+attribute float shine;attribute vec3 detail;varying vec3 tileUV;
 varying vec3 world,N,col;
 varying float glossy;
 uniform float clock,wind;
 void main(){
  vec4 p=modelMatrix*vec4(position,1.);
  if(shine<-.5)p.x+=sin(clock*2.3+p.z*.86+p.x)*wind*.052;
- world=p.xyz; N=normalize(mat3(modelMatrix)*normal);
+ tileUV=detail;world=p.xyz; N=normalize(mat3(modelMatrix)*normal);
  col=tint; glossy=shine;
  gl_Position=projectionMatrix*viewMatrix*p;
 }`;
@@ -54,15 +55,29 @@ const toonFS =
   `
 varying vec3 world,N,col;
 varying float glossy;
-void main(){
+ varying vec3 tileUV;
+ uniform sampler2D surfaceTex,relief,emission;
+ uniform vec3 lightPos,lightRGB;
+ void main(){
  vec3 n=normalize(N),v=normalize(cameraPosition-world);
+ vec3 cloth=col,glint=vec3(0.);
+ if(tileUV.z>.5&&length(world-cameraPosition)<36.){
+ float cell=floor(tileUV.z+.5)-1.;
+ vec2 uv=(vec2(mod(cell,2.),floor(cell*.5))+.01+.98*vec2(tileUV.x,tileUV.y))*.5;
+ if(cell<.5)uv=uv.yx;
+ vec2 bump=texture2D(relief,uv).rg-.5;
+ n=normalize(n+vec3(bump*.52,0.));
+ cloth*=.72+texture2D(surfaceTex,uv).rgb*.49;
+ glint=texture2D(emission,uv).rgb*(cell==2.?1.1:.32);
+ }
  float l=dot(n,sunDir);
  float ramp=.36*smoothstep(-.26,-.17,l)+.64*smoothstep(.24,.36,l);
- vec3 base=mix(col*vec3(.52,.57,.76),col*vec3(1.06,1.03,.96),ramp);
+ vec3 base=mix(cloth*vec3(.52,.57,.76),cloth*vec3(1.06,1.03,.96),ramp);
  float rim=pow(1.-clamp(abs(dot(n,v)),0.,1.),3.);
  float spec=smoothstep(.92,.947,dot(n,normalize(sunDir+v)));
  vec3 c=base*mix(vec3(.64,.67,.91),vec3(1.),day)*mix(vec3(1.),skyTint,.28);
  c+=max(0.,glossy)*(.44*spec*sunColor+rim*vec3(.19,.25,.38));
+ c+=glint+lightRGB/(1.+dot(world-lightPos,world-lightPos)*.52);
  if(glossy>1.4)c=col*1.7;
  gl_FragColor=vec4(atmosphere(c+flash*.45,world),1.);
 }`;
@@ -84,9 +99,9 @@ void main(){
 }`;
 const compositeVS = `varying vec2 st;void main(){st=uv;gl_Position=vec4(position.xy,0.,1.);}`;
 const compositeFS = `
-uniform sampler2D frame;
+uniform sampler2D frame,bloom;
 varying vec2 st;
-vec3 hot(vec2 uv,float lod){return max(vec3(0.),textureLod(frame,uv,lod).rgb-.94);}
+vec3 hot(vec2 uv,float lod){return max(vec3(0.),textureLod(bloom,uv,lod-1.).rgb-.36);}
 void main(){
  vec3 c=texture2D(frame,st).rgb;
  vec3 glow=hot(st,2.)+.8*hot(st,3.)+.7*hot(st,4.)+.65*hot(st,5.);
@@ -98,7 +113,13 @@ export class Pipeline {
   camera = new T.PerspectiveCamera(59, 1, 0.04, 600);
   scene = new T.Scene();
   cloudTexture = new T.TextureLoader().load("./clouds.webp");
+  maps: T.CanvasTexture[] = [];
   u = {
+    lightPos: { value: new T.Vector3() },
+    lightRGB: { value: new T.Color(0) },
+    surfaceTex: { value: null as T.Texture | null },
+    relief: { value: null as T.Texture | null },
+    emission: { value: null as T.Texture | null },
     clock: { value: 0 },
     day: { value: 1 },
     wind: { value: 1 },
@@ -139,13 +160,29 @@ export class Pipeline {
   );
   buffer = new T.WebGLRenderTarget(1, 1, {
     type: T.HalfFloatType,
-    minFilter: T.LinearMipMapLinearFilter,
+  });
+  bloom = new T.WebGLRenderTarget(1, 1, {
+    type: T.HalfFloatType,
+    minFilter: T.LinearMipmapLinearFilter,
     generateMipmaps: true,
   });
+  extract = new T.Mesh(
+    new T.PlaneGeometry(2, 2),
+    new T.ShaderMaterial({
+      uniforms: { source: { value: this.buffer.texture } },
+      vertexShader: compositeVS,
+      fragmentShader:
+        "uniform sampler2D source;varying vec2 st;void main(){vec3 c=texture2D(source,st).rgb;gl_FragColor=vec4(max(c-.66,vec3(0.))*1.6,1.);}",
+    }),
+  );
+
   final = new T.Mesh(
     new T.PlaneGeometry(2, 2),
     new T.ShaderMaterial({
-      uniforms: { frame: { value: this.buffer.texture } },
+      uniforms: {
+        bloom: { value: this.bloom.texture },
+        frame: { value: this.buffer.texture },
+      },
       vertexShader: compositeVS,
       fragmentShader: compositeFS,
     }),
@@ -159,11 +196,15 @@ export class Pipeline {
       antialias: false,
       alpha: false,
     });
+    const aniso = this.renderer.capabilities.getMaxAnisotropy();
+    this.maps = [...atlas(1024, aniso), ...atlas(2048, aniso)];
+    [this.u.surfaceTex.value, this.u.relief.value, this.u.emission.value] =
+      this.maps;
     this.hdr = this.renderer.extensions.has("EXT_color_buffer_float");
     this.water.rotation.x = -Math.PI / 2;
     this.water.position.y = -0.17;
     this.sky.renderOrder = 2;
-    this.final.frustumCulled = false;
+    this.extract.frustumCulled = this.final.frustumCulled = false;
     this.scene.add(this.sky, this.water);
     this.resize();
   }
@@ -176,6 +217,7 @@ export class Pipeline {
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h, false);
     this.buffer.setSize(Math.floor(w * ratio), Math.floor(h * ratio));
+    this.bloom.setSize(Math.ceil((w * ratio) / 2), Math.ceil((h * ratio) / 2));
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -219,6 +261,8 @@ export class Pipeline {
     if (useBloom) r.setRenderTarget(this.buffer);
     r.render(this.scene, this.camera);
     if (useBloom) {
+      r.setRenderTarget(this.bloom);
+      r.render(this.extract, this.camera);
       r.setRenderTarget(null);
       r.render(this.final, this.camera);
     }
@@ -263,7 +307,7 @@ export function particles(n: number, weather = false) {
  gl_PointSize=clamp(size*(kind>7.5?90.:55.)/max(.1,-v.z),1.,64.);
  }`,
     fragmentShader: `uniform vec3 tone;uniform float kind;varying float energy;
- void main(){vec2 q=gl_PointCoord-.5;if(kind>7.5&&kind<9.5){q.x+=(kind>8.5?.65:.08)*q.y;q.x*=5.;}
+ void main(){vec2 q=gl_PointCoord-.5;if(kind>9.5){q.x*=3.5;}if(kind>7.5&&kind<9.5){q.x+=(kind>8.5?.65:.08)*q.y;q.x*=5.;}
  float a=max(0.,1.-length(q)*2.);gl_FragColor=vec4(tone*2.,a*energy);}`,
   });
   const obj = new T.Points(geo, material);

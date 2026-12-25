@@ -26,7 +26,7 @@ const towerFragment = `
 varying vec3 pos,normalCity,hue;
 varying float mode;
 uniform float clock,day,flash;
-uniform vec3 offset,sunDir,skyTint;
+uniform vec3 offset,sunDir,skyTint,lightPos,lightRGB;uniform sampler2D panels,bumps,neon;
 float randomId(vec2 p){return fract(sin(dot(p,vec2(83.12,24.57)))*2471.32);}
 void main(){
  vec3 ray=pos+offset-cameraPosition;
@@ -61,6 +61,13 @@ void main(){
  vec2 projected=abs(mod(pos.xz+sunDir.xz*4.+11.,22.)-11.);
  col*=.65+.35*smoothstep(5.,7.,min(projected.x,projected.y));
  }
+ if(dist<62.&&mode<1.5){
+ vec2 tex=(mode<-.5?pos.xz:vec2(abs(normalCity.x)>.5?pos.z:pos.x,pos.y))*.114;
+ col*=.72+texture2D(panels,tex).rgb*.46;
+ col+=.19*texture2D(neon,tex).rgb+.16*(texture2D(bumps,tex).r-.5);
+ }
+ vec3 delta=pos+offset-lightPos;
+ col+=lightRGB/(1.+dot(delta,delta)*.23);
  float mist=1.-exp(-max(0.,dist-14.)*.0068);
  col=mix(col,mix(vec3(.26,.28,.57),vec3(.68,.86,1.),day)*skyTint,mist);
  gl_FragColor=vec4(col+flash*.42,1.);
@@ -73,7 +80,13 @@ export class City extends T.Group {
   constructor(pipe: Pipeline) {
     super();
     const mat = new T.ShaderMaterial({
-      uniforms: { ...pipe.u, offset: { value: this.offset } },
+      uniforms: {
+        ...pipe.u,
+        panels: { value: pipe.maps[3] },
+        bumps: { value: pipe.maps[4] },
+        neon: { value: pipe.maps[5] },
+        offset: { value: this.offset },
+      },
       vertexShader: towerVertex,
       fragmentShader: towerFragment,
     });
@@ -314,7 +327,7 @@ export class City extends T.Group {
         [Math.PI / 2, 0, 0],
         1.65,
       );
-    for (const z of [-24, 24]) {
+    for (const z of [-24, 72]) {
       decor.shape("ring", cyan, [0, 13, z], [10, 10, 1.2], [0.18, 0, 0], 2);
       decor.shape("ring", pink, [0, 13, z], [8, 8, 0.6], [-0.44, 0.34, 0], 2);
       decor.shape("gem", gold, [0, 13, z], [1.7, 5, 0.86], undefined, 2);

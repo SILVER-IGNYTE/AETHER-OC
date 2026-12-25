@@ -7,6 +7,12 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  Crosshair,
+  ChevronsLeft,
+  Gauge,
+  Swords,
+  Gem,
+  Hexagon,
   Settings2,
   Settings as Gear,
   Maximize,
@@ -140,7 +146,14 @@ function Round({
   );
 }
 function SpellIcon({ s }: { s: Spell }) {
-  const Icon = [Zap, SunMedium, Shield, Wind, Flame, Heart][s.kind];
+  const Icon = [
+    Zap,
+    Swords,
+    Shield,
+    Orbit,
+    Gem,
+    /heal|mend|bloom|cure/i.test(s.name) ? Heart : Hexagon,
+  ][s.kind];
   return <Icon />;
 }
 function Slots({
@@ -205,6 +218,10 @@ const names = {
   spells: "Signature Spells",
 };
 const examples = [
+  "Switch to aerial dogfight controls",
+  "Give me a hoverboard and time-slow",
+  "Make everything zero-gravity",
+  "Mech controls with orbital barrage",
   "Spawn a rideable hover-bike",
   "Build a floating shrine island",
   "Create a crystal forest",
@@ -377,7 +394,7 @@ function App() {
     const g = game.current,
       d = drag.current;
     if (!g || d.id !== e.pointerId) return;
-    g.yaw -= (e.clientX - d.x) * 0.005;
+    g.yaw -= (e.clientX - d.x) * (g.aiming ? 0.002 : 0.005);
     g.pitch = clamp(g.pitch + (e.clientY - d.y) * 0.004, -0.54, 1.24);
     d.x = e.clientX;
     d.y = e.clientY;
@@ -407,7 +424,11 @@ function App() {
   const gameAction = (fn: (g: Game) => void) => () => {
     if (game.current) fn(game.current);
   };
+  const spellDrag = useRef({ x: 0, y: 0, id: -1 });
+  const mode = info?.layout || "classic";
   const fly =
+    mode === "dogfight" ||
+    mode === "zero" ||
     oc.fly ||
     oc.hover ||
     info?.weather === "Zero Gravity" ||
@@ -556,7 +577,73 @@ function App() {
           </Round>
         </div>
       ) : (
-        <section className="hud">
+        <section className={"hud " + mode + "-hud"} data-layout={mode}>
+          {(mode === "dogfight" ||
+            mode === "mech" ||
+            mode === "mount" ||
+            mode === "zero") && (
+            <>
+              <div className="telemetry">
+                <Gauge size={17} />
+                <span>
+                  {mode === "mount"
+                    ? game.current?.land.mounted?.kind === "board"
+                      ? "Hoverboard"
+                      : "Hover-bike"
+                    : mode === "mech"
+                      ? "Mech"
+                      : mode === "zero"
+                        ? "Zero G"
+                        : "Aerial"}
+                </span>
+                <b>{info?.velocity} m/s</b>
+                <meter min="0" max="50" value={info?.velocity || 0} />
+                <b>{info?.altitude} m</b>
+              </div>
+              {mode !== "mount" && (
+                <div
+                  className={"target-ring " + (info?.aiming ? "locked" : "")}
+                >
+                  <Crosshair />
+                </div>
+              )}
+            </>
+          )}
+          {info && info.stage !== "idle" && (
+            <div className="cast-status">
+              {oc.spells[info.slot]?.name}
+              <span>{info.stage}</span>
+            </div>
+          )}
+          {mode === "dogfight" && (
+            <div className="bank-controls">
+              {[-1, 1].map((d) => (
+                <button
+                  key={d}
+                  aria-label={d < 0 ? "Bank left" : "Bank right"}
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    game.current!.bank = d;
+                  }}
+                  onLostPointerCapture={() => {
+                    if (game.current) game.current.bank = 0;
+                  }}
+                >
+                  {d < 0 ? <ChevronsLeft /> : <ChevronsRight />}
+                </button>
+              ))}
+            </div>
+          )}
+          {(mode === "mech" || mode === "dogfight") && (
+            <button
+              className="aim-switch"
+              aria-pressed={info?.aiming}
+              onClick={gameAction((g) => (g.aiming = !g.aiming))}
+            >
+              <Crosshair size={17} />
+              {info?.aiming ? "Wide" : "Aim"}
+            </button>
+          )}
           <div className="hud-left">
             <button className="profile" onClick={() => show("roster")}>
               <span>{oc.image ? <img src={oc.image} /> : <Crest />}</span>
@@ -631,7 +718,30 @@ function App() {
                 aria-label={s.name}
                 style={{ color: s.color }}
                 disabled={(info?.cool[i] || 0) > 0}
-                onClick={gameAction((g) => g.cast(i))}
+                onPointerDown={(e) => {
+                  if (game.current?.combat.stage !== "idle") return;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  spellDrag.current = {
+                    id: e.pointerId,
+                    x: e.clientX,
+                    y: e.clientY,
+                  };
+                  game.current.combat.start(i, true);
+                }}
+                onPointerUp={(e) => {
+                  const d = spellDrag.current;
+                  if (d.id !== e.pointerId) return;
+                  const dx = e.clientX - d.x,
+                    dy = e.clientY - d.y;
+                  game.current?.combat.release(
+                    i,
+                    Math.hypot(dx, dy) > 25 ? Math.atan2(-dx, -dy) : 0,
+                  );
+                }}
+                onPointerCancel={() => game.current?.combat.release(i)}
+                onClick={(e) => {
+                  if (e.detail === 0) game.current?.cast(i);
+                }}
               >
                 <SpellIcon s={s} />
                 {!!info?.cool[i] && <b>{Math.ceil(info.cool[i])}</b>}
@@ -682,10 +792,27 @@ function App() {
             <button
               className="dash"
               title="Q"
-              onClick={gameAction((g) => g.burst())}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                game.current?.beginBoost();
+              }}
+              onLostPointerCapture={() => game.current?.endBoost()}
+              onClick={(e) => {
+                if (e.detail === 0) game.current?.burst();
+              }}
             >
               {oc.blink ? <Zap /> : <ChevronsRight />}
-              <small>{oc.blink ? "Blink" : "Dash"}</small>
+              <small>
+                {mode === "mech"
+                  ? "Thruster"
+                  : mode === "mount" || mode === "dogfight"
+                    ? "Boost"
+                    : oc.blink
+                      ? "Blink"
+                      : mode === "flight"
+                        ? "Streak"
+                        : "Dash"}
+              </small>
             </button>
             {fly && (
               <button
@@ -694,7 +821,7 @@ function App() {
                 onClick={gameAction((g) => g.flight())}
               >
                 <Feather />
-                <small>{info?.fly ? "Land" : "Fly"}</small>
+                <small>{info?.fly ? "Land" : oc.hover ? "Hover" : "Fly"}</small>
               </button>
             )}
             {(info?.fly || game.current?.world.gravity === 0) && (
@@ -1009,12 +1136,14 @@ function App() {
                     <small>
                       {
                         [
-                          "Fire a bolt straight ahead",
-                          "Hit nearby enemies and props",
+                          "Channel a continuous beam with recoil",
+                          "Warp through enemies with a trail of afterimages",
                           "Shield yourself for five seconds",
-                          "Pull nearby foes inward",
-                          "Drop a meteor ahead",
-                          "Restore 42 health",
+                          "Suspend and slow enemies in a damaging field",
+                          "Launch orbiting shards in sequence",
+                          /heal|bloom|mend|cure/i.test(s.name)
+                            ? "Restore health"
+                            : "Call an autonomous ally",
                         ][s.kind]
                       }
                     </small>
@@ -1028,6 +1157,14 @@ function App() {
                     around. Jump with ↑ or Space, dash with Q, and fly with F if
                     your OC can. In flight, hold jump to rise or ↓ / C to
                     descend. Run into a pillar to wall-run with a compatible OC.
+                  </p>
+                  <h3>Control modes</h3>
+                  <p>
+                    Hold the dash button to streak and release for a shockwave.
+                    Hold a spell to charge, then swipe to aim. In dogfight mode,
+                    drag vertically while moving forward to climb or dive. Hold
+                    the chevrons to bank. Tap Aim for a closer view. Say
+                    “classic controls” to return to the ground layout.
                   </p>
                   <h3>Combat</h3>
                   <p>

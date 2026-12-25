@@ -1168,3 +1168,230 @@ output {
     );
   }
 }
+
+.hud {
+  --beam: #88f9ff;
+  --button-size: clamp(44px, 4.8vw, 72px);
+  --btn: var(--button-size);
+}
+.hud .spells {
+  gap: clamp(5px, 0.75vw, 13px);
+}
+.hud .spells button:not(.spell-label) {
+  border: 1px solid currentColor;
+  background: radial-gradient(circle at 45% 20%, #28426aef, #10142df5);
+  box-shadow:
+    inset 0 0 0 3px #0d214e,
+    inset 0 0 0 4px #c1ecff50,
+    0 4px 14px #03092287;
+}
+.hud .spells button:active,
+.hud .actions .dash:active {
+  box-shadow: 0 0 19px var(--beam);
+  background: #2864aa;
+}
+.hud .spells button:disabled {
+  cursor: default;
+}
+.flight-hud .spells,
+.zero-hud .spells {
+  bottom: 7.5%;
+}
+:is(.flight-hud, .zero-hud) .spells button:nth-child(1) {
+  transform: translateY(-64%) rotate(-18deg);
+}
+:is(.flight-hud, .zero-hud) .spells button:nth-child(2) {
+  transform: translateY(-21%) rotate(-9deg);
+}
+:is(.flight-hud, .zero-hud) .spells button:nth-child(5) {
+  transform: translateY(-21%) rotate(9deg);
+}
+:is(.flight-hud, .zero-hud) .spells button:nth-child(6) {
+  transform: translateY(-64%) rotate(18deg);
+}
+.hud .actions .slash {
+  border-color: #a4faff;
+  background: radial-gradient(#34598d, #121338e8);
+  box-shadow:
+    inset 0 0 0 4px #18153d,
+    inset 0 0 0 5px #74d2ff85,
+    0 0 15px #4a79ff;
+}
+.hud .actions small {
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+.hud .joystick {
+  border: 1px solid #81daffbf;
+  box-shadow:
+    inset 0 0 0 6px #10235366,
+    inset 0 0 0 7px #bce4ff6b;
+  background: radial-gradient(circle, #319db741, #080b2b99);
+}
+.hud .joystick i {
+  background: radial-gradient(circle at 40% 30%, #bdf9ffbb, #436ae8a1);
+  box-shadow: 0 0 15px #3bbefb66;
+}
+.hud .telemetry,
+.cast-status,
+.hud .aim-switch,
+.hud .bank-controls button {
+  background: #081731d9;
+  border: 1px solid #79dcffad;
+  box-shadow: 0 4px 15px #07133155;
+  border-radius: 12px;
+  color: #d8faff;
+}
+.telemetry {
+  position: absolute;
+  left: var(--side);
+  top: 30%;
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  gap: 4px 9px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.telemetry span,
+.cast-status span {
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--beam);
+  font-size: 10px;
+}
+.telemetry b,
+.telemetry meter {
+  grid-column: 1/-1;
+}
+.telemetry meter {
+  width: 100%;
+}
+.target-ring,
+.cast-status {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+.target-ring svg {
+  width: 32px;
+  height: 32px;
+  opacity: 0.8;
+  filter: drop-shadow(0 0 4px #053255);
+}
+.target-ring.locked {
+  border: 1px solid #a7fdff9c;
+  border-radius: 100%;
+  padding: 11vh;
+  box-shadow: 0 0 0 120vmax #050b2155;
+}
+.cast-status {
+  top: 69%;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 13px;
+}
+.bank-controls,
+.aim-switch {
+  position: absolute;
+  right: var(--side);
+  top: 26%;
+  display: flex;
+  gap: 7px;
+}
+.hud .bank-controls button {
+  width: var(--btn);
+  height: var(--btn);
+}
+.hud .aim-switch {
+  top: 18%;
+  height: 40px;
+  padding: 0 15px;
+  font-size: 14px;
+}
+.hud .aim-switch[aria-pressed="true"] {
+  background: #255191;
+}
+.hud.mech-hud {
+  --beam: #ffc682;
+}
+.hud.mech-hud .spells {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+.hud.mech-hud .spells button:not(.spell-label) {
+  border-radius: 9px;
+  border-color: #ffc682;
+}
+.hud.mech-hud .actions .slash {
+  border-radius: 22%;
+  border-color: #ffc682;
+}
+.hud.dogfight-hud .spells button:not(.spell-label) {
+  border-radius: 25%;
+  transform: rotate(45deg) scale(0.84);
+}
+.hud.dogfight-hud .spells svg {
+  transform: rotate(-45deg);
+}
+.hud.mount-hud .spells {
+  padding: 6px 10px;
+  background: #081731b8;
+  border: 1px solid #8ad8f9a6;
+  border-radius: 14px;
+}
+.hud.mount-hud .actions .dash {
+  width: 38%;
+  height: 38%;
+  left: -3%;
+}
+.hud.zero-hud .descend {
+  top: -23%;
+  right: 41%;
+}
+@media (max-height: 620px) {
+  .hud {
+    --button-size: 42px;
+  }
+  .hud .aim-switch {
+    top: 17%;
+    height: 34px;
+  }
+  .bank-controls {
+    top: 27%;
+  }
+  .telemetry {
+    top: 27%;
+    padding: 5px 9px;
+  }
+  .hud .spells {
+    bottom: 10%;
+  }
+  .hud .actions {
+    right: 3%;
+    bottom: 5%;
+  }
+  .cast-status {
+    top: 61%;
+  }
+}
+@media (orientation: portrait) {
+  .hud .spells {
+    bottom: 6%;
+    gap: 4px;
+  }
+  .hud .telemetry {
+    top: 26%;
+  }
+  .hud .aim-switch {
+    top: 25%;
+  }
+  .bank-controls {
+    top: 32%;
+  }
+}

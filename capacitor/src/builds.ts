@@ -1,7 +1,7 @@
 import * as T from "three";
 import { Batch } from "./geometry";
 import type { Solid } from "./city";
-export type Build = "bike" | "shrine" | "crystals";
+export type Build = "board" | "bike" | "shrine" | "crystals";
 const cyan = "#30eaff",
   pink = "#ff4f99",
   gold = "#ffba51",
@@ -35,7 +35,35 @@ export class Creation extends T.Group {
         bottom: y + low,
         top: y + h,
       });
-    if (kind === "bike") {
+    if (kind === "board") {
+      a.shape("orb", ink, [0, 0.22, 0], [0.76, 0.16, 2.45]);
+      for (const d of [-1, 1]) {
+        a.shape(
+          "gem",
+          cyan,
+          [d * 0.28, 0.21, 0],
+          [0.13, 0.12, 2.39],
+          undefined,
+          2,
+        );
+        a.shape(
+          "ring",
+          pink,
+          [0, 0.12, d * 0.65],
+          [0.58, 0.58, 1],
+          [1.57, 0, 0],
+          2,
+        );
+        a.shape(
+          "gem",
+          cyan,
+          [d * 0.18, 0.2, 1.33],
+          [0.12, 0.09, 1.1],
+          undefined,
+          2,
+        );
+      }
+    } else if (kind === "bike") {
       a.shape("orb", ink, [0, 0.48, 0], [0.72, 0.49, 2.85]);
       a.shape("orb", "#554981", [0, 0.69, 0.09], [0.65, 0.27, 1.11]);
       a.shape("gem", cyan, [0, 0.59, -1.31], [0.55, 0.3, 0.71], undefined, 2);
