@@ -1,0 +1,62 @@
+name: Build debug APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debug-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: capacitor
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: capacitor/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Install Capacitor dependencies
+        run: npm ci
+
+      - name: Package the published standalone game
+        run: |
+          mkdir -p dist
+          cp ../index.html dist/index.html
+          npx --no-install cap sync android
+          cmp ../index.html android/app/src/main/assets/public/index.html
+
+      - name: Assemble debug APK
+        working-directory: capacitor/android
+        run: ./gradlew --no-daemon :app:assembleDebug
+
+      - name: Verify packaged game
+        run: |
+          set -o pipefail
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          unzip -p "$apk" assets/public/index.html | cmp ../index.html -
+
+      - name: Upload app-debug.apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: capacitor/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

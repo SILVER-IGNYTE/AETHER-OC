@@ -1,0 +1,10 @@
+node_modules
+dist
+scratch
+generated_images
+shared
+library-files
+*.log
+
+# Generated standalone export
+AETHER-OC.html
